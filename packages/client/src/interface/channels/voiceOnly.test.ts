@@ -336,6 +336,92 @@ describe("isVoiceOnly", () => {
   });
 });
 
+describe("hasUnreadAttention", () => {
+  test("an unread text channel keeps its attention", async () => {
+    const { hasUnreadAttention } = await import("./voiceOnly");
+    expect(hasUnreadAttention(fakeChannel({ unread: true }))).toBe(true);
+  });
+
+  test("an unread voice channel loses it", async () => {
+    const { hasUnreadAttention } = await import("./voiceOnly");
+    expect(
+      hasUnreadAttention(fakeChannel({ unread: true, isVoice: true })),
+    ).toBe(false);
+  });
+
+  test("a DM, group or saved-messages channel keeps it, however much it is a call", async () => {
+    const { hasUnreadAttention } = await import("./voiceOnly");
+    for (const type of ["DirectMessage", "Group", "SavedMessages"]) {
+      expect(
+        hasUnreadAttention(fakeChannel({ type, isVoice: true, unread: true })),
+      ).toBe(true);
+    }
+  });
+
+  test("a channel nothing is unread in", async () => {
+    const { hasUnreadAttention } = await import("./voiceOnly");
+    expect(hasUnreadAttention(fakeChannel())).toBe(false);
+    expect(hasUnreadAttention(undefined)).toBe(false);
+    expect(hasUnreadAttention(null)).toBe(false);
+  });
+
+  test("a channel whose fields throw", async () => {
+    const { hasUnreadAttention } = await import("./voiceOnly");
+    expect(
+      hasUnreadAttention({
+        get type() {
+          throw new Error("no such channel");
+        },
+        get unread() {
+          throw new Error("no such channel");
+        },
+      } as unknown as Channel),
+    ).toBe(false);
+  });
+});
+
+describe("unreadMentionCount", () => {
+  test("a text channel mentions someone", async () => {
+    const { unreadMentionCount } = await import("./voiceOnly");
+    expect(
+      unreadMentionCount(
+        fakeChannel({ mentions: new Set(["!user", "!other"]) }),
+      ),
+    ).toBe(2);
+  });
+
+  test("a voice-only channel keeps its mentions out of the sidebar", async () => {
+    const { unreadMentionCount } = await import("./voiceOnly");
+    expect(
+      unreadMentionCount(
+        fakeChannel({
+          isVoice: true,
+          mentions: new Set(["!user"]),
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
+  test("no mentions, an empty set, nothing and a channel that throws", async () => {
+    const { unreadMentionCount } = await import("./voiceOnly");
+    expect(unreadMentionCount(fakeChannel())).toBeUndefined();
+    expect(unreadMentionCount(fakeChannel({ mentions: new Set() }))).toBe(
+      undefined,
+    );
+    expect(unreadMentionCount(undefined)).toBeUndefined();
+    expect(
+      unreadMentionCount({
+        get type() {
+          throw new Error("no such channel");
+        },
+        get mentions() {
+          throw new Error("no such channel");
+        },
+      } as unknown as Channel),
+    ).toBeUndefined();
+  });
+});
+
 describe("window.__stoatVoiceOnly", () => {
   test("is installed on import", async () => {
     await import("./voiceOnly");

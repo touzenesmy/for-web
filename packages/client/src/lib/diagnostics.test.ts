@@ -513,25 +513,30 @@ describe("collectAudio", () => {
 });
 
 describe("collectStreams", () => {
-  test("degrades when no stats helper is installed", () => {
-    expect(diag.collectStreams()).toEqual([]);
+  test("degrades when no stats helper is installed", async () => {
+    expect(await diag.collectStreams()).toEqual([]);
   });
 
-  test("keeps only an array", () => {
+  test("awaits a promise helper, and keeps only an array", async () => {
     setGlobals({ __stoatStats: () => Promise.resolve([row()]) });
-    expect(diag.collectStreams()).toEqual([]);
+    expect(await diag.collectStreams()).toEqual([row()]);
 
     setGlobals({ __stoatStats: () => [row({ kbps: 12 })] });
-    expect(diag.collectStreams()).toEqual([row({ kbps: 12 })]);
+    expect(await diag.collectStreams()).toEqual([row({ kbps: 12 })]);
   });
 
-  test("degrades when the helper throws", () => {
+  test("degrades when the helper throws", async () => {
     setGlobals({
       __stoatStats: () => {
         throw new Error("boom");
       },
     });
-    expect(diag.collectStreams()).toEqual([]);
+    expect(await diag.collectStreams()).toEqual([]);
+  });
+
+  test("degrades when the promise rejects", async () => {
+    setGlobals({ __stoatStats: () => Promise.reject(new Error("boom")) });
+    expect(await diag.collectStreams()).toEqual([]);
   });
 });
 
@@ -632,7 +637,29 @@ describe("buildDiagnosticsReport", () => {
       )
       .split("\n");
     expect(lines[6]).toBe("audio: running 48000Hz underruns 2/0.250s");
-    expect(lines[7]).toBe("limiters: engaged");
+    expect(lines[7]).toBe(
+      "limiters: mic enabled, no reports yet, playback enabled, no reports yet",
+    );
+  });
+
+  test("writes the limiter line with freshness and counters", () => {
+    const lines = diag
+      .buildDiagnosticsReport(
+        snapshot({
+          audio: {
+            audio: null,
+            chain: {
+              enabled: true,
+              send: { lastReportAgoMs: 120, overs: 3, nan: 1 },
+              playback: { lastReportAgoMs: 61_330_152 },
+            },
+          },
+        }),
+      )
+      .split("\n");
+    expect(lines[6]).toBe(
+      "limiters: mic engaged, last report 120 ms ago, overs 3, nan 1, playback idle (stale, last report 17.0 h ago)",
+    );
   });
 
   test("omits the audio and limiter lines without them", () => {
@@ -960,6 +987,124 @@ describe("the panel", () => {
     await settle();
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText.mock.calls[0][0]).toContain(`ua: ${UA}`);
+  });
+});
+
+describe("streams from an async helper", () => {
+  test("the panel renders the rows the promise resolves to", async () => {
+    stubFetch();
+    setGlobals({ __stoatStats: () => Promise.resolve([row({ kbps: 96 })]) });
+    install();
+    toggleOpen();
+    await settle();
+
+    const table = sectionBox("Streams").querySelector("table");
+    expect(table).not.toBeNull();
+    expect(
+      [...table!.querySelectorAll("tr")]
+        .slice(1)
+        .map((tr) =>
+          [...tr.querySelectorAll("td")].map((td) => td.textContent),
+        ),
+    ).toEqual([["in", "audio", "96", "", "", "", ""]]);
+  });
+
+  test("the copy button reports the rows", async () => {
+    stubFetch();
+    setGlobals({ __stoatStats: () => Promise.resolve([row()]) });
+    install();
+    toggleOpen();
+    await settle();
+
+    click(doc.getElementById("sd-copy")!);
+    await settle();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0][0]).toContain("stream: in audio 96kbps");
+  });
+
+  test("the public handle reports the rows", async () => {
+    stubFetch();
+    setGlobals({ __stoatStats: () => Promise.resolve([row()]) });
+    install();
+
+    const report = await win.__stoatDiag?.report();
+    expect(report).toContain("stream: in audio 96kbps loss  freeze ");
+  });
+});
+
+describe("limiter status", () => {
+  /** The value of a key/value row, by key */
+  const pair = (rows: [string, string][], key: string): string | undefined =>
+    rows.find(([k]) => k === key)?.[1];
+
+  /** Open the panel with a chain status, and read the Audio rows */
+  const audioRows = async (
+    chain: Record<string, unknown>,
+  ): Promise<[string, string][]> => {
+    stubFetch();
+    setGlobals({ __stoatChainStatus: () => chain });
+    install();
+    toggleOpen();
+    await settle();
+    return rowsOf("Audio");
+  };
+
+  test("reads off from the switch", async () => {
+    const rows = await audioRows({ enabled: false });
+    expect(pair(rows, "mic limiter")).toBe("off");
+    expect(pair(rows, "playback limiter")).toBe("off");
+  });
+
+  test("reads no reports yet from a null age", async () => {
+    const rows = await audioRows({
+      enabled: true,
+      send: { lastReportAgoMs: null },
+      playback: { lastReportAgoMs: null },
+    });
+    expect(pair(rows, "mic limiter")).toBe("enabled, no reports yet");
+    expect(pair(rows, "playback limiter")).toBe("enabled, no reports yet");
+  });
+
+  test("reads engaged with the worklet counters, red-flagged", async () => {
+    const rows = await audioRows({
+      enabled: true,
+      send: { lastReportAgoMs: 120, overs: 3, nan: 1 },
+      playback: { lastReportAgoMs: 130 },
+    });
+    expect(pair(rows, "mic limiter")).toBe(
+      "engaged, last report 120 ms ago, overs 3, nan 1",
+    );
+    expect(pair(rows, "playback limiter")).toBe(
+      "engaged, last report 130 ms ago",
+    );
+
+    // the counters flag the row red; the row without them stays plain
+    const line = [...sectionBox("Audio").children].find(
+      (l) => l.querySelector("span")?.textContent === "mic limiter",
+    );
+    expect(line?.querySelectorAll("span")[1]?.getAttribute("style")).toContain(
+      "--md-sys-color-error",
+    );
+    const plain = [...sectionBox("Audio").children].find(
+      (l) => l.querySelector("span")?.textContent === "playback limiter",
+    );
+    expect(
+      plain?.querySelectorAll("span")[1]?.getAttribute("style"),
+    ).not.toContain("--md-sys-color-error");
+  });
+
+  test("reads idle and stale when the last report is old", async () => {
+    const rows = await audioRows({
+      enabled: true,
+      send: { lastReportAgoMs: 61_330_152 },
+      playback: { lastReportAgoMs: 90_000 },
+    });
+    expect(pair(rows, "mic limiter")).toBe(
+      "idle (stale, last report 17.0 h ago)",
+    );
+    expect(pair(rows, "playback limiter")).toBe(
+      "idle (stale, last report 1.5 m ago)",
+    );
   });
 });
 

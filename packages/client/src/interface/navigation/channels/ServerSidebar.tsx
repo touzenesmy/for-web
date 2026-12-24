@@ -40,6 +40,10 @@ import { UnreadCallout } from "@revolt/ui/components/features/navigation/UnreadC
 import { VoiceChannelPreview } from "@revolt/ui/components/features/voice/VoiceChannelPreview";
 import { createDragHandle } from "@revolt/ui/components/utils/Draggable";
 
+import {
+  hasUnreadAttention,
+  unreadMentionCount,
+} from "../../channels/voiceOnly";
 import { SidebarBase } from "./common";
 import {
   OrderedCategory,
@@ -406,7 +410,7 @@ function Category(
       (channel) =>
         props.category.id === "default" ||
         isOpen() ||
-        channel.unread ||
+        hasUnreadAttention(channel) ||
         channel.id === props.channelId,
     ),
   );
@@ -544,7 +548,7 @@ function Entry(
   const alertState = createMemo(
     () =>
       !props.active &&
-      props.channel.unread &&
+      hasUnreadAttention(props.channel) &&
       (props.channel.mentions?.size || true),
   );
 
@@ -572,7 +576,7 @@ function Entry(
         ? "active"
         : state.notifications.isChannelMuted(props.channel)
           ? "muted"
-          : props.channel.unread
+          : hasUnreadAttention(props.channel)
             ? "active"
             : "normal",
   );
@@ -584,8 +588,8 @@ function Entry(
         use:floating={props.menuGenerator(props.channel)}
         onDblClick={joinOnDoubleClick}
         size="normal"
-        data-unread={props.channel.unread ? "" : undefined}
-        data-mentions={props.channel.mentions?.size || undefined}
+        data-unread={hasUnreadAttention(props.channel) ? "" : undefined}
+        data-mentions={unreadMentionCount(props.channel)}
         alert={alertState()}
         attention={attentionState()}
         icon={
