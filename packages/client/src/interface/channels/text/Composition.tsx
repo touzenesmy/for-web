@@ -74,7 +74,15 @@ export function MessageComposition(props: Props) {
     return state.draft.getDraft(props.channel.id);
   }
 
-  const messageLength = () => draft().content?.length ?? 0;
+  // the server counts UTF-8 bytes (Rust str::len()) against the limit, so the
+  // counter must too; UTF-16 units promise room the server refuses
+  const messageLength = () => {
+    try {
+      return new TextEncoder().encode(draft().content ?? "").length;
+    } catch (_) {
+      return draft().content?.length ?? 0;
+    }
+  };
   const maxMessageLength = () => limits().message_length;
   const isAlmostTooLong = () => messageLength() > maxMessageLength() - 200;
   const wayTooLong = () => messageLength() > maxMessageLength() + 9999;

@@ -1,6 +1,7 @@
 /**
  * Configure contexts and render App
  */
+import "./lib/stoatGuards";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";

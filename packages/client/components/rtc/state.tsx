@@ -610,6 +610,9 @@ export class Voice {
           this.openModal({
             type: "screen_share_picker",
             onCancel: () => {
+              // record the cancel for the capture guard before the bridge
+              // callback, which the guard reads to tell it apart
+              window.__stoatPickerCancelledAt = Date.now();
               window.native.screenPickerCallback(-1, false);
             },
             callback: (
