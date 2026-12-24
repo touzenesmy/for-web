@@ -13,6 +13,7 @@ class FakeRoom {
   connected = false;
   localParticipant = {
     isMicrophoneEnabled: false,
+    getTrackPublication: vi.fn(() => undefined),
     setMicrophoneEnabled: vi.fn(async (enabled: boolean) => {
       this.localParticipant.isMicrophoneEnabled = enabled;
       // like LiveKit, hand back the track only when the mic was turned on

@@ -2,6 +2,12 @@
  * Configure contexts and render App
  */
 /**
+ * Evaluated before everything else: installs the `window.__stoatVoiceOnly()`
+ * voice-channel predicate on import, so it is on `window` before anything
+ * renders.
+ */
+import "./interface/channels/voiceOnly";
+/**
  * Evaluated before everything else: installs the `window.__stoatStats()`
  * RTCPeerConnection wrapper on import, so it must run before any other module
  * in the graph can construct a peer connection.
