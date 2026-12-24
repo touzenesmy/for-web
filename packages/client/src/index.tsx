@@ -7,6 +7,13 @@
  * renders.
  */
 import "./interface/channels/voiceOnly";
+/**
+ * Evaluated before everything else: installs the `window.__stoatStats()`
+ * RTCPeerConnection wrapper on import, so it must run before any other module
+ * in the graph can construct a peer connection.
+ */
+import "./lib/stoatGuards";
+import "./lib/stoatStats";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";
@@ -55,9 +62,13 @@ import { Friends } from "./interface/Friends";
 import { HomePage } from "./interface/Home";
 import { ServerHome } from "./interface/ServerHome";
 import { ChannelPage } from "./interface/channels/ChannelPage";
+import { installDiagnostics } from "./lib/diagnostics";
 import "./serviceWorkerInterface";
 
 attachDevtoolsOverlay();
+
+/** The Diagnostics panel, its launcher button and the Ctrl+Shift+D keybind */
+installDiagnostics();
 
 /**
  * Redirect PWA start to the last active path
