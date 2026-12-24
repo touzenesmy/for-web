@@ -6,6 +6,7 @@
  * RTCPeerConnection wrapper on import, so it must run before any other module
  * in the graph can construct a peer connection.
  */
+import "./lib/stoatGuards";
 import "./lib/stoatStats";
 import "./sentry";
 
