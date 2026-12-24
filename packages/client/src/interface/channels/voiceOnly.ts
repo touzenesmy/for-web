@@ -46,6 +46,49 @@ export function isVoiceOnly(channel: Channel | undefined | null): boolean {
 }
 
 /**
+ * Whether a channel's unread flag may draw attention in the server sidebar: the
+ * alert dot, the bolded entry, `[data-unread]`, and the unread flag that drags a
+ * channel into view inside a collapsed category.
+ *
+ * A voice-only channel holds no messages of its own, so whatever the server left in
+ * its unread state must not light any of it up; the entry stays as plain as a
+ * read channel it shares a category with.
+ *
+ * @param channel Channel to test
+ */
+export function hasUnreadAttention(
+  channel: Channel | undefined | null,
+): boolean {
+  try {
+    if (isVoiceOnly(channel)) return false;
+    return !!channel?.unread;
+  } catch {
+    // a channel whose fields throw has no unread attention
+    return false;
+  }
+}
+
+/**
+ * Mention count for `[data-mentions]`, which the unread callout reads to decide
+ * whether a scroll target is a mention or a plain unread. Suppressed on voice-only
+ * channels along with `[data-unread]`, so the callout never counts a row the
+ * sidebar no longer marks.
+ *
+ * @param channel Channel to read mentions from
+ */
+export function unreadMentionCount(
+  channel: Channel | undefined | null,
+): number | undefined {
+  try {
+    if (isVoiceOnly(channel)) return undefined;
+    return channel?.mentions?.size || undefined;
+  } catch {
+    // a channel whose fields throw has no mention count
+    return undefined;
+  }
+}
+
+/**
  * Mark `<main>` voice-only while the open channel is a voice channel, and drop the
  * marker otherwise, so the attribute never goes stale across a channel switch.
  *

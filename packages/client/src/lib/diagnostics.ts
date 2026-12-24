@@ -68,13 +68,26 @@ export interface AudioStats {
   underrunDuration?: number;
 }
 
+/** One limiter's last report, as `__stoatChainStatus()` reports it */
+export interface LimiterSide {
+  /**
+   * Milliseconds since the limiter last reported, or null when it has never
+   * reported — the playback limiter is only inserted once the volume exceeds
+   * 100%, and may never report.
+   */
+  lastReportAgoMs?: number | null;
+  /** Worklet counters, absent when the worklet does not report them */
+  overs?: number;
+  nan?: number;
+}
+
 /** `window.__stoatChainStatus()`, or the error row substituted when it throws */
 export interface ChainStatus {
   err?: string;
-  /** Whether both limiters are engaged */
+  /** Whether both limiters are switched on */
   enabled?: boolean;
-  send?: { lastReportAgoMs?: number };
-  playback?: { lastReportAgoMs?: number };
+  send?: LimiterSide;
+  playback?: LimiterSide;
 }
 
 /** What the panel knows about the call, read through the debug globals */
@@ -139,7 +152,7 @@ export interface StoatDiagnostics {
   open: () => void;
   close: () => void;
   toggle: () => void;
-  report: () => string;
+  report: () => Promise<string>;
 }
 
 declare global {
@@ -187,7 +200,7 @@ interface DiagnosticsGlobals {
   __stoatVoiceSettings?: VoiceSettings;
   __stoatAudioStats?: () => AudioStats;
   __stoatChainStatus?: () => ChainStatus;
-  __stoatStats?: () => StreamRow[];
+  __stoatStats?: () => StreamRow[] | Promise<StreamRow[]>;
 }
 
 const globals = (): DiagnosticsGlobals =>
@@ -328,13 +341,14 @@ export function collectAudio(): AudioSnapshot {
 }
 
 /**
- * Per-stream rows. `__stoatStats()` returns a promise, so a helper that has not
- * been awaited yields no rows here — the patch behaves the same way.
+ * Per-stream rows. `__stoatStats()` is async, so the helper is awaited before
+ * the result is checked; a helper that throws, rejects, or returns something
+ * else yields no rows.
  */
-export function collectStreams(): StreamRow[] {
+export async function collectStreams(): Promise<StreamRow[]> {
   try {
     const helper = globals().__stoatStats;
-    const rows = helper ? helper() : [];
+    const rows = helper ? await helper() : [];
     return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
@@ -342,7 +356,7 @@ export function collectStreams(): StreamRow[] {
 }
 
 /** Everything the panel renders, from the caches and the debug globals */
-export function collectSnapshot(): DiagnosticsSnapshot {
+export async function collectSnapshot(): Promise<DiagnosticsSnapshot> {
   return {
     status: statusCache,
     stamp: stampCache,
@@ -350,8 +364,47 @@ export function collectSnapshot(): DiagnosticsSnapshot {
     appVersion: collectAppVersion(),
     call: collectCall(),
     audio: collectAudio(),
-    streams: collectStreams(),
+    streams: await collectStreams(),
   };
+}
+
+/**
+ * A limiter report older than this counts as idle rather than engaged. The
+ * worklet reports about twice a second while a limiter is engaged.
+ */
+const LIMITER_STALE_MS = 2000;
+
+/** A duration, human-readable: ms below a second, then s, m, h, d */
+function humanAge(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} m`;
+  if (ms < 86_400_000) return `${(ms / 3_600_000).toFixed(1)} h`;
+  return `${(ms / 86_400_000).toFixed(1)} d`;
+}
+
+/**
+ * One limiter's row, shared by the panel and the report. Switched off, on with
+ * no reports yet, engaged on a fresh report, or idle on a stale one, with the
+ * worklet counters appended when the limiter reports them.
+ */
+function limiterStatus(
+  side: LimiterSide | undefined,
+  enabled: boolean | undefined,
+): string {
+  if (!enabled) return "off";
+  const s = side ?? {};
+  const ago = s.lastReportAgoMs;
+  let status: string;
+  if (ago == null) status = "enabled, no reports yet";
+  else if (ago <= LIMITER_STALE_MS)
+    status = `engaged, last report ${humanAge(ago)} ago`;
+  else status = `idle (stale, last report ${humanAge(ago)} ago)`;
+  const counters = [
+    typeof s.overs === "number" ? `overs ${s.overs}` : "",
+    typeof s.nan === "number" ? `nan ${s.nan}` : "",
+  ].filter(Boolean);
+  return counters.length ? `${status}, ${counters.join(", ")}` : status;
 }
 
 /**
@@ -401,7 +454,9 @@ export function buildDiagnosticsReport(state: DiagnosticsSnapshot): string {
     );
   }
   if (audio.chain) {
-    lines.push(`limiters: ${audio.chain.enabled ? "engaged" : "off"}`);
+    lines.push(
+      `limiters: mic ${limiterStatus(audio.chain.send, audio.chain.enabled)}, playback ${limiterStatus(audio.chain.playback, audio.chain.enabled)}`,
+    );
   }
   for (const row of streams) {
     lines.push(
@@ -597,21 +652,19 @@ function renderBody(body: HTMLElement, state: DiagnosticsSnapshot): void {
   if (audio.chain) {
     const send = audio.chain.send ?? {};
     const playback = audio.chain.playback ?? {};
-    const ago = (ms: number | undefined): string =>
-      ms == null ? "—" : `${ms} ms ago`;
+    const clamped = (side: LimiterSide): boolean =>
+      (side.overs ?? 0) > 0 || (side.nan ?? 0) > 0;
     kv(
       audioSection,
       "mic limiter",
-      audio.chain.enabled
-        ? `engaged, last report ${ago(send.lastReportAgoMs)}`
-        : "off",
+      limiterStatus(send, audio.chain.enabled),
+      clamped(send),
     );
     kv(
       audioSection,
       "playback limiter",
-      audio.chain.enabled
-        ? `engaged, last report ${ago(playback.lastReportAgoMs)}`
-        : "off",
+      limiterStatus(playback, audio.chain.enabled),
+      clamped(playback),
     );
   }
 
@@ -629,7 +682,7 @@ async function render(): Promise<void> {
 
   const status = await collectStatus();
   const stamp = await collectBuildStamp();
-  renderBody(body, { ...collectSnapshot(), status, stamp });
+  renderBody(body, { ...(await collectSnapshot()), status, stamp });
 
   const when = panel.querySelector<HTMLElement>("#sd-when");
   if (when) when.textContent = new Date().toLocaleTimeString();
@@ -709,7 +762,7 @@ function open(): void {
     return node;
   };
   const copyButton = button("sd-copy", "Copy report", async () => {
-    const text = buildDiagnosticsReport(collectSnapshot());
+    const text = buildDiagnosticsReport(await collectSnapshot());
     try {
       await navigator.clipboard.writeText(text);
       copyButton.textContent = "Copied";
@@ -877,7 +930,7 @@ export function installDiagnostics(): void {
     open,
     close,
     toggle,
-    report: () => buildDiagnosticsReport(collectSnapshot()),
+    report: async () => buildDiagnosticsReport(await collectSnapshot()),
   };
   console.log("[stoat] diagnostics panel ready — Ctrl+Shift+D");
 }
