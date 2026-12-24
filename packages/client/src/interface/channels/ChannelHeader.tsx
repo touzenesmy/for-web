@@ -26,6 +26,7 @@ import {
 import { HeaderIcon } from "../common/CommonHeader";
 
 import { canIHasSidebar, SidebarState } from "./text/TextChannel";
+import { isVoiceOnly } from "./voiceOnly";
 
 interface Props {
   /**
@@ -197,7 +198,7 @@ export function ChannelHeader(props: Props) {
         </Button>
       </Show>
 
-      <Show when={props.sidebarState}>
+      <Show when={props.sidebarState && !isVoiceOnly(props.channel)}>
         <IconButton
           use:floating={{
             tooltip: {
@@ -250,7 +251,7 @@ export function ChannelHeader(props: Props) {
         </IconButton>
       </Show>
 
-      <Show when={searchValue() !== null}>
+      <Show when={searchValue() !== null && !isVoiceOnly(props.channel)}>
         <Show
           when={
             layout() === "desktop" || props.sidebarState!().state !== "default"

@@ -1,6 +1,12 @@
 /**
  * Configure contexts and render App
  */
+/**
+ * Evaluated before everything else: installs the `window.__stoatVoiceOnly()`
+ * voice-channel predicate on import, so it is on `window` before anything
+ * renders.
+ */
+import "./interface/channels/voiceOnly";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";

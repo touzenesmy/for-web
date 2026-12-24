@@ -30,6 +30,7 @@ import { VoiceChannelCallCardMount } from "@revolt/ui/components/features/voice/
 
 import { ChannelHeader } from "../ChannelHeader";
 import { ChannelPageProps } from "../ChannelPage";
+import { isVoiceOnly, setVoiceOnlyMarker } from "../voiceOnly";
 
 import { Channel } from "@stoat/lib";
 import { MessageComposition } from "./Composition";
@@ -78,6 +79,10 @@ export function TextChannel(props: ChannelPageProps) {
 
   const canConnect = () =>
     props.channel.isVoice && props.channel.havePermission("Connect");
+
+  // A voice channel keeps its call card and the rest of the channel, but draws no
+  // text chat
+  const voiceOnly = () => isVoiceOnly(props.channel);
 
   // Get a reference to the message box's load latest function
   let jumpToBottomRef: ((nearby?: string) => void) | undefined;
@@ -206,6 +211,18 @@ export function TextChannel(props: ChannelPageProps) {
     ),
   );
 
+  // Mark <main> voice-only so patch-cardresize.js behaves as though the
+  // resizer were inactive, and drop the marker when the channel changes
+  const [mainElement, setMainElement] = createSignal<HTMLElement | undefined>();
+
+  createEffect(() => {
+    const main = mainElement();
+
+    if (!main) return;
+
+    setVoiceOnlyMarker(main, props.channel);
+  });
+
   return (
     <>
       <Header placement="primary">
@@ -216,7 +233,7 @@ export function TextChannel(props: ChannelPageProps) {
         />
       </Header>
       <Content>
-        <main class={main()}>
+        <main class={main()} ref={setMainElement}>
           <Show
             when={canConnect()}
             fallback={
@@ -234,7 +251,10 @@ export function TextChannel(props: ChannelPageProps) {
             <VoiceChannelCallCardMount channel={props.channel} />
           </Show>
 
-          <Show when={canReadHistory()} fallback={historyHidden()}>
+          <Show
+            when={!voiceOnly() && canReadHistory()}
+            fallback={voiceOnly() ? null : historyHidden()}
+          >
             <Messages
               channel={props.channel}
               lastReadId={lastId}
@@ -252,10 +272,12 @@ export function TextChannel(props: ChannelPageProps) {
             />
           </Show>
 
-          <MessageComposition
-            channel={props.channel}
-            onMessageSend={() => jumpToBottomRef?.()}
-          />
+          <Show when={!voiceOnly()}>
+            <MessageComposition
+              channel={props.channel}
+              onMessageSend={() => jumpToBottomRef?.()}
+            />
+          </Show>
         </main>
         <Show
           when={
@@ -294,7 +316,10 @@ export function TextChannel(props: ChannelPageProps) {
                       Search Results
                     </Text>
                   </SidebarTitle>
-                  <Show when={canReadHistory()} fallback={historyHidden()}>
+                  <Show
+                    when={!voiceOnly() && canReadHistory()}
+                    fallback={voiceOnly() ? null : historyHidden()}
+                  >
                     <TextSearchSidebar
                       channel={props.channel}
                       query={{
@@ -311,7 +336,10 @@ export function TextChannel(props: ChannelPageProps) {
                       Pinned Messages
                     </Text>
                   </SidebarTitle>
-                  <Show when={canReadHistory()} fallback={historyHidden()}>
+                  <Show
+                    when={!voiceOnly() && canReadHistory()}
+                    fallback={voiceOnly() ? null : historyHidden()}
+                  >
                     <TextSearchSidebar
                       channel={props.channel}
                       query={{ pinned: true, sort: "Latest" }}
