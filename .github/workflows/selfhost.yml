@@ -1,0 +1,171 @@
+# Self-host lane for this fork (see STAGING.md in the customization repo).
+#
+#   pull request into selfhost -> upstream's checks (type check, lint, format,
+#                                 i18n catalog, e2e) plus the unit tests
+#   push to selfhost           -> the same checks, then the web image is built and
+#                                 pushed to GHCR, and the run summary prints the
+#                                 digest-pinned reference to stage on the server
+#
+# Nothing here deploys anything: the server only runs an image after
+# `./update.sh --stage=<image@sha256:...>` gated it, and production only after
+# `./update.sh --promote`. Upstream's own workflows target `main`, tags, releases
+# and a schedule; disable them in this fork's Actions tab (STAGING.md lists them).
+name: Selfhost
+
+on:
+  push:
+    branches: [selfhost]
+  pull_request:
+    branches: [selfhost]
+  workflow_dispatch:
+
+concurrency:
+  group: selfhost-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The server's architecture. Add linux/arm64 (comma-separated) if it is ARM.
+  PLATFORMS: linux/amd64
+
+jobs:
+  check:
+    name: Typecheck, lint, format (+ unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Same toolchain pin as upstream's build-and-test.yml, so a merge from
+      # upstream that changes the tools changes them here too.
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@7b8610a904d57da241e4ddba17fa62b62b15aed4 # use-mise-action-v2.0.2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: mise install:frozen
+      - run: mise build:deps
+      - run: mise build:check
+      - run: mise lint
+      - run: mise format
+      - run: mise test:unit
+
+  i18n:
+    name: Check i18n catalog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@7b8610a904d57da241e4ddba17fa62b62b15aed4 # use-mise-action-v2.0.2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: mise install:frozen
+      - run: mise build:deps
+      - run: mise lingui
+
+      - name: Check for uncommitted i18n changes
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::warning::i18n catalog is out of date"
+            git diff packages/client/components/i18n/catalogs/en/messages.po
+          fi
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@7b8610a904d57da241e4ddba17fa62b62b15aed4 # use-mise-action-v2.0.2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: mise install:frozen
+      - run: mise build:deps
+      - run: mise test:e2e:install-deps
+      - run: mise test:e2e
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: packages/client/playwright-report/
+          retention-days: 14
+
+  image:
+    name: Build and push the web image
+    needs: [check, i18n, e2e]
+    # Only a commit that is on selfhost gets an image; pull requests stop at the checks.
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/selfhost' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Image name
+        id: name
+        # GHCR names must be lowercase
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Upstream's own Dockerfile, unchanged: the image has the same layout and
+      # the same runtime injection (docker/inject.js) as the stock one, so the
+      # compose service and the patch chain run on it as they do today.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          tags: |
+            ${{ steps.name.outputs.image }}:sha-${{ github.sha }}
+            ${{ steps.name.outputs.image }}:selfhost
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### Ready to stage"
+            echo
+            echo "Commit \`${GITHUB_SHA}\` built as:"
+            echo
+            echo '```'
+            echo "${IMAGE}@${DIGEST}"
+            echo '```'
+            echo
+            echo "On the server:"
+            echo
+            echo '```'
+            echo "./update.sh --stage=${IMAGE}@${DIGEST}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
