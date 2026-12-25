@@ -5,8 +5,9 @@
  *
  * The upstream placeholders were one 3.7 KB Ogg of digital silence reused for every
  * event, so the port imports one MP3 per event from `public/assets/sounds` and maps
- * each `TypeSounds` key onto its own asset. These tests pin every event's asset by
- * basename (the import resolves to a URL, so the filename is the stable part) and
+ * each `TypeSounds` key onto its own asset in `scripts/assets_fallback/sounds`.
+ * These tests pin every event's asset by basename (the import resolves to a URL,
+ * so the filename is the stable part) and
  * drive the controller against a stubbed global `Audio` to prove the play path —
  * `canPlay` gate, `force` bypass, `lastPlayedSound`, playback — goes through that
  * mapping rather than through some other constant.

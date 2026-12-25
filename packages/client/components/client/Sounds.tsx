@@ -1,20 +1,20 @@
 import { createContext, JSXElement, useContext } from "solid-js";
 
 import { Sounds, TypeSounds, useState } from "@revolt/state";
-import callCallingSound from "../../public/assets/sounds/call_calling.mp3";
-import callRingingSound from "../../public/assets/sounds/call_ringing.mp3";
-import deafenSound from "../../public/assets/sounds/deafen.mp3";
-import messageSound from "../../public/assets/sounds/message1.mp3";
-import muteSound from "../../public/assets/sounds/mute.mp3";
-import streamEndSound from "../../public/assets/sounds/stream_ended.mp3";
-import streamStartSound from "../../public/assets/sounds/stream_started.mp3";
-import streamViewerJoinSound from "../../public/assets/sounds/stream_user_joined.mp3";
-import streamViewerLeaveSound from "../../public/assets/sounds/stream_user_left.mp3";
-import undeafenSound from "../../public/assets/sounds/undeafen.mp3";
-import unmuteSound from "../../public/assets/sounds/unmute.mp3";
-import userJoinVoiceSound from "../../public/assets/sounds/user_join.mp3";
-import userLeaveVoiceSound from "../../public/assets/sounds/user_leave.mp3";
-import userMovedSound from "../../public/assets/sounds/user_moved.mp3";
+import callCallingSound from "../../scripts/assets_fallback/sounds/call_calling.mp3";
+import callRingingSound from "../../scripts/assets_fallback/sounds/call_ringing.mp3";
+import deafenSound from "../../scripts/assets_fallback/sounds/deafen.mp3";
+import messageSound from "../../scripts/assets_fallback/sounds/message1.mp3";
+import muteSound from "../../scripts/assets_fallback/sounds/mute.mp3";
+import streamEndSound from "../../scripts/assets_fallback/sounds/stream_ended.mp3";
+import streamStartSound from "../../scripts/assets_fallback/sounds/stream_started.mp3";
+import streamViewerJoinSound from "../../scripts/assets_fallback/sounds/stream_user_joined.mp3";
+import streamViewerLeaveSound from "../../scripts/assets_fallback/sounds/stream_user_left.mp3";
+import undeafenSound from "../../scripts/assets_fallback/sounds/undeafen.mp3";
+import unmuteSound from "../../scripts/assets_fallback/sounds/unmute.mp3";
+import userJoinVoiceSound from "../../scripts/assets_fallback/sounds/user_join.mp3";
+import userLeaveVoiceSound from "../../scripts/assets_fallback/sounds/user_leave.mp3";
+import userMovedSound from "../../scripts/assets_fallback/sounds/user_moved.mp3";
 
 /**
  * The asset every UI sound event plays.
