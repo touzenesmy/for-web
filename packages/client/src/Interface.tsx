@@ -132,7 +132,9 @@ const Interface = (props: { children: JSX.Element }) => {
           <Match when={!isLoggedIn()}>
             <Navigate href="/login" />
           </Match>
-          <Match when={lifecycle.loadedOnce()}>
+          {/* The content area only survives a connection that is up, so a disconnect halfway
+              through a session hands the screen to the connection status instead */}
+          <Match when={lifecycle.loadedOnce() && !isDisconnected()}>
             <Keybind
               keybind={KeybindAction.QUICK_SWITCH}
               onPressed={() => {
