@@ -1040,6 +1040,7 @@ msgstr "Connect to voice channel"
 msgid "Connected"
 msgstr "Connected"
 
+#: components/client/ConnectionStatus.tsx
 #: components/ui/components/features/voice/callCard/VoiceCallCardStatus.tsx
 msgid "Connecting"
 msgstr "Connecting"
@@ -1164,6 +1165,10 @@ msgstr "Copy webhook URL"
 #: components/i18n/errors.tsx
 msgid "Could not find what you requested."
 msgstr "Could not find what you requested."
+
+#: components/client/ConnectionStatus.tsx
+msgid "Couldn't connect to the server."
+msgstr "Couldn't connect to the server."
 
 #: components/instance/index.tsx
 msgid "Couldn't fetch Stoat configuration from {hStr}."
@@ -3003,6 +3008,7 @@ msgstr "Receive notifications while the tab is open."
 msgid "Receive push notifications while the app is closed."
 msgstr "Receive push notifications while the app is closed."
 
+#: components/client/ConnectionStatus.tsx
 #: components/ui/components/features/voice/callCard/VoiceCallCardStatus.tsx
 msgid "Reconnecting"
 msgstr "Reconnecting"
@@ -3181,9 +3187,19 @@ msgstr "Responsibly disclosed security issues"
 msgid "Restore call window"
 msgstr "Restore call window"
 
+#: components/client/ConnectionStatus.tsx
+msgid "Retry now"
+msgstr "Retry now"
+
 #: components/app/menus/DraftMessageContextMenu.tsx
 msgid "Retry sending"
 msgstr "Retry sending"
+
+#. placeholder {0}: remaining()
+#. placeholder {1}: lifecycle.attempts()
+#: components/client/ConnectionStatus.tsx
+msgid "Retrying in {0}s (attempt {1})."
+msgstr "Retrying in {0}s (attempt {1})."
 
 #: components/ui/components/features/voice/callCard/VoiceCallCardActions.tsx
 msgid "Return to voice channel"
@@ -4354,6 +4370,10 @@ msgstr "You are about to kick {0}"
 #: components/i18n/errors.tsx
 msgid "You are banned from this server."
 msgstr "You are banned from this server."
+
+#: components/client/ConnectionStatus.tsx
+msgid "You are offline."
+msgstr "You are offline."
 
 #: components/ui/components/features/messaging/composition/MessageBox.tsx
 msgid "You are timed out and can't send messages right now."

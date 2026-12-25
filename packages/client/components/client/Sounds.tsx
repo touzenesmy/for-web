@@ -1,20 +1,45 @@
 import { createContext, JSXElement, useContext } from "solid-js";
 
 import { Sounds, TypeSounds, useState } from "@revolt/state";
-import deafenSound from "../../public/assets/sounds/deafen.ogg";
-import messageSound from "../../public/assets/sounds/message_sound.ogg";
-import muteSound from "../../public/assets/sounds/mute.ogg";
-import ringtoneIncomingSound from "../../public/assets/sounds/ringtone_incoming.ogg";
-import ringtoneOutgoingSound from "../../public/assets/sounds/ringtone_outgoing.ogg";
-import streamEndSound from "../../public/assets/sounds/stream_end.ogg";
-import streamStartSound from "../../public/assets/sounds/stream_start.ogg";
-import streamViewerJoinSound from "../../public/assets/sounds/stream_viewer_join.ogg";
-import streamViewerLeaveSound from "../../public/assets/sounds/stream_viewer_leave.ogg";
-import undeafenSound from "../../public/assets/sounds/undeafen.ogg";
-import unmuteSound from "../../public/assets/sounds/unmute.ogg";
-import userJoinVoiceSound from "../../public/assets/sounds/user_join_voice.ogg";
-import userLeaveVoiceSound from "../../public/assets/sounds/user_leave_voice.ogg";
-import userMovedSound from "../../public/assets/sounds/user_moved.ogg";
+import callCallingSound from "../../scripts/assets_fallback/sounds/call_calling.mp3";
+import callRingingSound from "../../scripts/assets_fallback/sounds/call_ringing.mp3";
+import deafenSound from "../../scripts/assets_fallback/sounds/deafen.mp3";
+import messageSound from "../../scripts/assets_fallback/sounds/message1.mp3";
+import muteSound from "../../scripts/assets_fallback/sounds/mute.mp3";
+import streamEndSound from "../../scripts/assets_fallback/sounds/stream_ended.mp3";
+import streamStartSound from "../../scripts/assets_fallback/sounds/stream_started.mp3";
+import streamViewerJoinSound from "../../scripts/assets_fallback/sounds/stream_user_joined.mp3";
+import streamViewerLeaveSound from "../../scripts/assets_fallback/sounds/stream_user_left.mp3";
+import undeafenSound from "../../scripts/assets_fallback/sounds/undeafen.mp3";
+import unmuteSound from "../../scripts/assets_fallback/sounds/unmute.mp3";
+import userJoinVoiceSound from "../../scripts/assets_fallback/sounds/user_join.mp3";
+import userLeaveVoiceSound from "../../scripts/assets_fallback/sounds/user_leave.mp3";
+import userMovedSound from "../../scripts/assets_fallback/sounds/user_moved.mp3";
+
+/**
+ * The asset every UI sound event plays.
+ *
+ * The upstream placeholders were 3.7 KB Ogg files of digital silence (all of
+ * them the same bytes), so every blip was inaudible; these are the per-event
+ * MP3s the instance ships instead, one asset per event so the mapping is
+ * readable in source rather than recovered from a minified bundle.
+ */
+export const SOUND_ASSETS: Record<keyof TypeSounds, string> = {
+  deafen: deafenSound,
+  message: messageSound,
+  mute: muteSound,
+  ringtoneIncoming: callRingingSound,
+  ringtoneOutgoing: callCallingSound,
+  streamEnd: streamEndSound,
+  streamStart: streamStartSound,
+  streamViewerJoin: streamViewerJoinSound,
+  streamViewerLeave: streamViewerLeaveSound,
+  undeafen: undeafenSound,
+  unmute: unmuteSound,
+  userJoinVoice: userJoinVoiceSound,
+  userLeaveVoice: userLeaveVoiceSound,
+  userMoved: userMovedSound,
+};
 
 /**
  * A controller class for making sure sounds are managed in one place and to prevent undesirable sound overlaps
@@ -76,64 +101,7 @@ export class SoundController {
     if (!force && !this.canPlay(sound)) {
       return false;
     }
-    switch (sound) {
-      case "deafen": {
-        this.node = new Audio(deafenSound);
-        break;
-      }
-      case "message": {
-        this.node = new Audio(messageSound);
-        break;
-      }
-      case "mute": {
-        this.node = new Audio(muteSound);
-        break;
-      }
-      case "ringtoneIncoming": {
-        this.node = new Audio(ringtoneIncomingSound);
-        break;
-      }
-      case "ringtoneOutgoing": {
-        this.node = new Audio(ringtoneOutgoingSound);
-        break;
-      }
-      case "streamEnd": {
-        this.node = new Audio(streamEndSound);
-        break;
-      }
-      case "streamStart": {
-        this.node = new Audio(streamStartSound);
-        break;
-      }
-      case "streamViewerJoin": {
-        this.node = new Audio(streamViewerJoinSound);
-        break;
-      }
-      case "streamViewerLeave": {
-        this.node = new Audio(streamViewerLeaveSound);
-        break;
-      }
-      case "undeafen": {
-        this.node = new Audio(undeafenSound);
-        break;
-      }
-      case "unmute": {
-        this.node = new Audio(unmuteSound);
-        break;
-      }
-      case "userJoinVoice": {
-        this.node = new Audio(userJoinVoiceSound);
-        break;
-      }
-      case "userLeaveVoice": {
-        this.node = new Audio(userLeaveVoiceSound);
-        break;
-      }
-      case "userMoved": {
-        this.node = new Audio(userMovedSound);
-        break;
-      }
-    }
+    this.node = new Audio(SOUND_ASSETS[sound]);
     this.lastPlayedSound = sound;
     this.node.play();
     return true;
