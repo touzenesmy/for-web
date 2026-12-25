@@ -104,9 +104,25 @@ class Lifecycle {
   >;
   #policyAttentionRequired: Setter<undefined | PolicyAttentionRequired>;
 
+  /** Consecutive failed connections since the last successful one */
+  readonly attempts: Accessor<number>;
+  #setAttempts: Setter<number>;
+
+  /**
+   * Timestamp (ms) of the next scheduled retry, or 0 when none is pending
+   */
+  readonly nextRetry: Accessor<number>;
+  #setNextRetry: Setter<number>;
+
+  /** The last error the socket recorded before dropping */
+  readonly lastError: Accessor<unknown>;
+  #setLastError: Setter<unknown>;
+
+  /** Whether a manual {@link Lifecycle.retry} makes sense right now */
+  readonly canRetry: Accessor<boolean>;
+
   private client: Client;
 
-  #connectionFailures = 0;
   #permanentError: unknown | undefined;
   #retryTimeout: number | undefined;
   #nav;
@@ -130,6 +146,22 @@ class Lifecycle {
     this.policyAttentionRequired = policyAttentionRequired;
     this.#policyAttentionRequired = setPolicyAttentionRequired;
 
+    const [attempts, setAttempts] = createSignal(0);
+    this.attempts = attempts;
+    this.#setAttempts = setAttempts;
+
+    const [nextRetry, setNextRetry] = createSignal(0);
+    this.nextRetry = nextRetry;
+    this.#setNextRetry = setNextRetry;
+
+    const [lastError, setLastError] = createSignal<unknown>(undefined);
+    this.lastError = lastError;
+    this.#setLastError = setLastError;
+
+    this.canRetry = createMemo(() =>
+      [State.Disconnected, State.Offline].includes(this.state()),
+    );
+
     this.client = null!;
     this.reset();
   }
@@ -147,6 +179,9 @@ class Lifecycle {
     this.client.on("ready", this.onReady);
     this.client.on("policyChanges", this.onPolicyChanges);
     this.#setLoadedOnce(false);
+    this.#setAttempts(0);
+    this.#setNextRetry(0);
+    this.#setLastError(undefined);
   }
 
   #enter(nextState: State, noOnboard = false) {
@@ -161,6 +196,7 @@ class Lifecycle {
       clearTimeout(this.#retryTimeout);
       this.#retryTimeout = undefined;
     }
+    this.#setNextRetry(0);
 
     switch (nextState) {
       case State.LoggingIn:
@@ -191,7 +227,8 @@ class Lifecycle {
       case State.Connected:
         this.#controller.state.auth.markValid();
         this.#setLoadedOnce(true);
-        this.#connectionFailures = 0;
+        this.#setAttempts(0);
+        this.#setLastError(undefined);
         break;
       case State.Dispose:
         clearDocumentSelection();
@@ -204,7 +241,7 @@ class Lifecycle {
         }
         break;
       case State.Disconnected:
-        this.#connectionFailures++;
+        this.#setAttempts(this.attempts() + 1);
 
         if (!navigator.onLine) {
           this.transition({
@@ -212,14 +249,15 @@ class Lifecycle {
           });
         } else {
           const retryIn =
-            (Math.pow(2, this.#connectionFailures) - 1) *
-            (0.8 + Math.random() * 0.4);
+            (Math.pow(2, this.attempts()) - 1) * (0.8 + Math.random() * 0.4);
 
           console.info(
             "Will try to reconnect in",
             retryIn.toFixed(2),
             "seconds!",
           );
+
+          this.#setNextRetry(Date.now() + retryIn * 1e3);
 
           this.#retryTimeout = setTimeout(() => {
             this.#retryTimeout = undefined;
@@ -387,9 +425,11 @@ class Lifecycle {
 
   private onState = (state: ConnectionState) => {
     if (state === ConnectionState.Disconnected) {
+      const lastError = this.client.events.lastError;
+      if (lastError) this.#setLastError(lastError);
+
       //Stoat error
-      if (this.client.events.lastError?.type === "revolt")
-        return this.showError(this.client.events.lastError.data);
+      if (lastError?.type === "revolt") return this.showError(lastError.data);
 
       //Disconnect during early init
       if (!this.loadedOnce()) return this.showError({ type: "SocketError" });
@@ -398,6 +438,21 @@ class Lifecycle {
       this.transition({ type: TransitionType.TemporaryFailure });
     }
   };
+
+  /**
+   * Stop waiting and reconnect now. Only meaningful from Disconnected/Offline.
+   */
+  retry() {
+    if (this.#retryTimeout) {
+      clearTimeout(this.#retryTimeout);
+      this.#retryTimeout = undefined;
+    }
+    this.#setNextRetry(0);
+
+    this.transition({
+      type: TransitionType.Retry,
+    });
+  }
 
   /**
    * Get the permanent error

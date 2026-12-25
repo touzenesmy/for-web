@@ -15,6 +15,7 @@ import { ChannelContextMenu, ServerContextMenu } from "@revolt/app";
 import { MessageCache } from "@revolt/app/interface/channels/text/MessageCache";
 import { Titlebar } from "@revolt/app/interface/desktop/Titlebar";
 import { useClient, useClientLifecycle } from "@revolt/client";
+import { ConnectionStatus } from "@revolt/client/ConnectionStatus";
 import { State } from "@revolt/client/Controller";
 import { NotificationsWorker } from "@revolt/client/NotificationsWorker";
 import { useModals } from "@revolt/modal";
@@ -26,7 +27,7 @@ import {
 } from "@revolt/routing";
 import { useState } from "@revolt/state";
 import { LAYOUT_SECTIONS } from "@revolt/state/stores/Layout";
-import { LoadingScreen, useSnackbar } from "@revolt/ui";
+import { useSnackbar } from "@revolt/ui";
 
 import { useLingui } from "@lingui/solid/macro";
 import { Keybind, KeybindAction } from "@revolt/keybinds";
@@ -127,7 +128,7 @@ const Interface = (props: { children: JSX.Element }) => {
     <MessageCache client={client()}>
       <AppRoot ref={rootRef} class="app_root">
         <Titlebar />
-        <Switch fallback={<LoadingScreen />}>
+        <Switch fallback={<ConnectionStatus />}>
           <Match when={!isLoggedIn()}>
             <Navigate href="/login" />
           </Match>
