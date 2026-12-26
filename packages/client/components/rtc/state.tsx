@@ -17,12 +17,15 @@ import {
 
 import { Channel } from "@stoat/lib";
 import {
+  type ScreenShareQuality,
+  SCREEN_SHARE_LOW,
+  screenShareQualities,
+} from "@stoat/lib/screenShare";
+import {
+  AudioPresets,
   LocalTrackPublication,
   Room,
-  ScreenShareCaptureOptions,
-  ScreenSharePresets,
   Track,
-  VideoEncoding,
   VideoPresets,
 } from "livekit-client";
 
@@ -51,14 +54,6 @@ type State =
   | "RECONNECTING";
 
 export type VoiceLayout = "fullscreen" | "expanded" | "collapsed" | undefined;
-
-type ScreenShareQuality = Required<
-  Pick<ScreenShareCaptureOptions, "contentHint" | "resolution">
-> & {
-  name: ScreenShareQualityName;
-  fullName: string;
-  encoding: VideoEncoding;
-};
 
 /**
  * Voice call state and controls
@@ -265,9 +260,13 @@ export class Voice {
         resolution: VideoPresets.h720.resolution,
         deviceId: this.#settings.preferredVideoDevice,
       },
+      adaptiveStream: true,
+      dynacast: true,
       publishDefaults: {
         videoEncoding: VideoPresets.h720.encoding,
-        screenShareEncoding: ScreenSharePresets.h720fps30.encoding,
+        screenShareEncoding: SCREEN_SHARE_LOW.encoding,
+        videoCodec: "h264",
+        audioPreset: AudioPresets.musicHighQualityStereo,
       },
     });
 
@@ -535,56 +534,7 @@ export class Voice {
   getEnabledScreenShareQualities(): Partial<
     Record<ScreenShareQualityName, ScreenShareQuality>
   > {
-    // Always enable low
-    const qualities: Partial<
-      Record<ScreenShareQualityName, ScreenShareQuality>
-    > = {
-      low: {
-        name: "low",
-        resolution: ScreenSharePresets.h720fps30.resolution,
-        fullName: `720p 30FPS`,
-        contentHint: "motion",
-        encoding: ScreenSharePresets.h720fps30.encoding,
-      },
-    };
-
-    const limit = this.limits().video_resolution;
-
-    // TODO: Add more resolutions to stream from if they're enabled. May tie into premium users in the future?
-    if (
-      (limit[0] === 0 || limit[0] >= 1920) &&
-      (limit[1] === 0 || limit[1] >= 1080)
-    ) {
-      qualities.high = {
-        name: "high",
-        resolution: ScreenSharePresets.h1080fps30.resolution,
-        fullName: `1080p 30FPS`,
-        contentHint: "motion",
-        encoding: ScreenSharePresets.h1080fps30.encoding,
-      };
-      const originalResolution = ScreenSharePresets.original.resolution;
-      originalResolution.frameRate = 5;
-      originalResolution.aspectRatio = 0;
-
-      const limit = this.limits().video_resolution;
-      originalResolution.width = limit[0];
-      originalResolution.height = limit[1];
-      // If both resolutions are limited, set aspect ratio
-      if (originalResolution.height !== 0 && originalResolution.width !== 0) {
-        originalResolution.aspectRatio =
-          originalResolution.width / originalResolution.height;
-      }
-
-      qualities.text = {
-        name: "text",
-        resolution: originalResolution,
-        fullName: `Source 5FPS`,
-        contentHint: "text",
-        encoding: ScreenSharePresets.original.encoding,
-      };
-    }
-
-    return qualities;
+    return screenShareQualities(this.limits().video_resolution);
   }
 
   async toggleScreenshare() {
@@ -603,6 +553,15 @@ export class Voice {
       const qualities = this.getEnabledScreenShareQualities();
       let screenPickerQualityName: ScreenShareQualityName | undefined;
       let screenPickerAudio: boolean | undefined;
+
+      // A picker result the native bridge stashed before this start: consume
+      // it here so a resumed share skips the picker modal entirely
+      const resume = window.__stoatShareResume;
+      window.__stoatShareResume = null;
+      if (resume) {
+        if (qualities[resume.quality]) screenPickerQualityName = resume.quality;
+        screenPickerAudio = !!resume.audio;
+      }
 
       // Register the modal on screen picker handler if it exists
       if (window.native && window.native.onceScreenPicker) {
@@ -642,6 +601,7 @@ export class Voice {
           true,
           {
             resolution: chosenQuality?.resolution,
+            contentHint: chosenQuality?.contentHint,
             audio: {
               autoGainControl: false,
               echoCancellation: false,
@@ -650,7 +610,10 @@ export class Voice {
               restrictOwnAudio: true,
             },
           },
-          { screenShareEncoding: chosenQuality?.encoding },
+          {
+            screenShareEncoding: chosenQuality?.encoding,
+            degradationPreference: "balanced",
+          },
         );
 
         const screenAudioTrack = room.localParticipant.getTrackPublication(

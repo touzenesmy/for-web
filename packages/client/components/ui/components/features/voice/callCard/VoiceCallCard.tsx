@@ -14,6 +14,7 @@ import { Portal } from "solid-js/web";
 
 import { createResizeObserver } from "@solid-primitives/resize-observer";
 import { Channel } from "@stoat/lib";
+import { mountCardResize } from "@stoat/lib/cardResize";
 import { styled } from "styled-system/jsx";
 
 import { useVoice } from "@revolt/rtc";
@@ -54,6 +55,7 @@ export function VoiceCallCardContext(props: { children: JSX.Element }) {
     pid = 0,
     ofsX = 0,
     ofsY = 0;
+  let dispose: (() => void) | undefined;
 
   function mouseDown(e: PointerEvent) {
     pid = e.pointerId;
@@ -152,13 +154,12 @@ export function VoiceCallCardContext(props: { children: JSX.Element }) {
   }
 
   onCleanup(resetEvents);
+  onCleanup(() => dispose?.());
 
   onMount(() => {
-    document
-      .getElementById("floating")
-      ?.addEventListener("fullscreenchange", () => {
-        if (!document.fullscreenElement) voice.resetLayout();
-      });
+    // The stock resizer used to listen for `fullscreenchange` on `#floating`, where
+    // it never arrives: the event fires on `document`. The resizer listens there.
+    dispose = mountCardResize(voice);
   });
 
   createEffect(() => {
@@ -253,7 +254,10 @@ const Float = styled("div", {
   ],
 });
 
-/** 'Marker' to send position information for mounting the floating call card */
+/**
+ * 'Marker' to send position information for mounting the floating call card.
+ * The `data-stoat-call-marker` attribute is what the card resizer measures.
+ */
 export function VoiceChannelCallCardMount(props: { channel: Channel }) {
   const voice = useVoice();
   const state = useState();
@@ -286,7 +290,7 @@ export function VoiceChannelCallCardMount(props: { channel: Channel }) {
     setInfo();
   });
 
-  return <div ref={ref!} />;
+  return <div ref={ref!} data-stoat-call-marker="1" />;
 }
 
 /**

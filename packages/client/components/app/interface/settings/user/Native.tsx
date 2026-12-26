@@ -5,6 +5,12 @@ import { Trans, useLingui } from "@lingui/solid/macro";
 import type { NativeVoiceKeys } from "@revolt/rtc";
 import { CategoryButton, Checkbox, Column } from "@revolt/ui";
 import { Symbol } from "@revolt/ui/components/utils/Symbol";
+import type {
+  ScreenShareSource,
+  ScreenShareThumbnailBatch,
+} from "@stoat/lib/screenShare";
+import "@stoat/lib/stoatUpdate";
+import type { StoatUpdateBridge } from "@stoat/lib/stoatUpdate";
 
 declare type DesktopConfig = {
   firstLaunch: boolean;
@@ -32,18 +38,15 @@ declare global {
       maximise(): void;
       close(): void;
       onceScreenPicker(
-        onScreenPick: (
-          sources: {
-            idx: number;
-            name: string;
-            isFullScreen: boolean;
-            image?: string;
-          }[],
-        ) => void,
+        onScreenPick: (sources: ScreenShareSource[]) => void,
       ): void;
       screenPickerCallback(idx: number, audio: boolean): void;
+      onScreenPickerThumbnails?: (
+        onThumbnails: (batch: ScreenShareThumbnailBatch) => void,
+      ) => (() => void) | void;
       isWayland?(): Promise<boolean>;
       voiceKeys?: NativeVoiceKeys;
+      update?: StoatUpdateBridge;
     };
 
     desktopConfig: {

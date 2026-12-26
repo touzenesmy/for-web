@@ -19,6 +19,7 @@ import {
   User,
   WebsiteEmbed,
 } from "@stoat/lib";
+import type { ScreenShareSource } from "@stoat/lib/screenShare";
 import { TrackReference } from "solid-livekit-components";
 
 import type { SettingsConfigurations } from "@revolt/app";
@@ -351,12 +352,7 @@ export type Modals =
         audio: boolean,
       ) => void;
       qualities: { name: string; fullName: string }[];
-      sources: {
-        idx: number;
-        name: string;
-        isFullScreen: boolean;
-        image?: string;
-      }[];
+      sources: ScreenShareSource[];
       onCancel: () => void;
     }
   | {

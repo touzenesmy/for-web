@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 /**
  * Stand-in for a LiveKit room that can also screen share: `setScreenShareEnabled`
  * flips the flag the state reads back and hands back a track with an `on`
- * method, since the state registers the window-closed listener on it.
+ * method — the state registers the window-closed listener on it — and a
+ * `videoTrack` the state re-applies screen share constraints to.
  */
 class FakeRoom {
   static instances: FakeRoom[] = [];
 
   connected = false;
+  videoTrack = { applyScreenShareConstraints: vi.fn() };
   localParticipant = {
     isMicrophoneEnabled: false,
     setMicrophoneEnabled: vi.fn(async (enabled: boolean) => {
@@ -20,7 +22,7 @@ class FakeRoom {
     isScreenShareEnabled: false,
     setScreenShareEnabled: vi.fn(async (enabled: boolean) => {
       this.localParticipant.isScreenShareEnabled = enabled;
-      return enabled ? { on: vi.fn(), videoTrack: null } : undefined;
+      return enabled ? { on: vi.fn(), videoTrack: this.videoTrack } : undefined;
     }),
     getTrackPublication: vi.fn(() => undefined),
   };
@@ -98,6 +100,7 @@ vi.mock("livekit-client", () => ({
     h1080fps30: { resolution: {}, encoding: {} },
     original: { resolution: {}, encoding: {} },
   },
+  AudioPresets: { musicHighQualityStereo: {} },
 }));
 
 vi.mock("solid-livekit-components", () => ({
@@ -237,5 +240,103 @@ describe("Voice: screen picker cancel", () => {
     expect(typeof win.__stoatPickerCancelledAt).toBe("number");
     expect(typeof timestampAtCallback).toBe("number");
     expect(screenPickerCallback.mock.calls[0]).toEqual([-1, false]);
+  });
+});
+
+describe("Voice: screen share start", () => {
+  beforeEach(() => {
+    FakeRoom.instances = [];
+    onceScreenPicker.mockClear();
+    screenPickerCallback.mockClear();
+    openModal.mockClear();
+    win.__stoatShareResume = null;
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", { fullscreenElement: null });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response())),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    win.__stoatShareResume = null;
+  });
+
+  /**
+   * Join the room, then flip screenshare on. The bridge is on `win`, so the
+   * start path opens the picker modal; with no sources it never answers, and
+   * the capture proceeds on the defaults.
+   */
+  const start = async (settings: Record<string, unknown> = {}) => {
+    const voice = createVoice(settings);
+    const joining = voice.connect(channel as never);
+    await settle();
+    FakeRoom.instances.forEach((room) => room.completeConnect());
+    await joining;
+    await voice.toggleScreenshare();
+    await settle();
+  };
+
+  test("a remembered picker result is consumed", async () => {
+    win.__stoatShareResume = { quality: "text", audio: true };
+    await start();
+    const videoTrack = FakeRoom.instances[0]!.videoTrack;
+    expect(videoTrack.applyScreenShareConstraints).toHaveBeenCalledTimes(1);
+    expect(videoTrack.applyScreenShareConstraints).toHaveBeenCalledWith(
+      {
+        resolution: { frameRate: 60, width: 1920, height: 1080 },
+        contentHint: "motion",
+      },
+      { maxBitrate: 3e7, maxFramerate: 60, priority: "medium" },
+    );
+    expect(win.__stoatShareResume).toBe(null);
+  });
+
+  test("capture asks for the low quality screen share", async () => {
+    await start();
+    const localParticipant = FakeRoom.instances[0]!.localParticipant;
+    expect(localParticipant.setScreenShareEnabled.mock.calls[0]).toEqual([
+      true,
+      {
+        resolution: {
+          width: 1280,
+          height: 720,
+          frameRate: 60,
+          aspectRatio: 16 / 9,
+        },
+        contentHint: "motion",
+        audio: {
+          autoGainControl: false,
+          echoCancellation: false,
+          noiseSuppression: false,
+          voiceIsolation: false,
+          restrictOwnAudio: true,
+        },
+      },
+      {
+        screenShareEncoding: {
+          maxBitrate: 6e6,
+          maxFramerate: 60,
+          priority: "medium",
+        },
+        degradationPreference: "balanced",
+      },
+    ]);
+    expect(
+      FakeRoom.instances[0]!.videoTrack.applyScreenShareConstraints,
+    ).not.toHaveBeenCalled();
+  });
+
+  test("an unknown remembered quality is dropped", async () => {
+    win.__stoatShareResume = {
+      quality: "bogus",
+      audio: true,
+    } as unknown as NonNullable<typeof win.__stoatShareResume>;
+    await start();
+    expect(
+      FakeRoom.instances[0]!.videoTrack.applyScreenShareConstraints,
+    ).not.toHaveBeenCalled();
+    expect(win.__stoatShareResume).toBe(null);
   });
 });

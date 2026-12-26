@@ -94,6 +94,7 @@ vi.mock("livekit-client", () => ({
     h1080fps30: { resolution: {}, encoding: {} },
     original: { resolution: {}, encoding: {} },
   },
+  AudioPresets: { musicHighQualityStereo: {} },
 }));
 
 vi.mock("solid-livekit-components", () => ({

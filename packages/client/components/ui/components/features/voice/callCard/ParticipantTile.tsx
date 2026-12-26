@@ -23,6 +23,10 @@ import { Symbol } from "@revolt/ui/components/utils/Symbol";
 
 import { VoiceStatefulUserIcons } from "../VoiceStatefulUserIcons";
 
+// side-effect install: publishes window.__stoatPopout (detached pop-out
+// windows) on the page; the tiles it decorates render below it
+import "../../../../../../src/lib/stoatPopout";
+
 type TileProps = {
   focus?: boolean;
 };
