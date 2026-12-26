@@ -29,6 +29,11 @@
  * is the inner dialog, `.sp-card` are the source cards, `[data-tab]` the tab
  * buttons, `.sp-btn-primary`/`.sp-btn-secondary` the footer buttons,
  * `.sp-chip` the quality chips, `.sp-audio .sp-checkbox` the audio box.
+ *
+ * When a superseding request falls back to stock — no request epoch, or a shell
+ * without the bridge — the modal retires the live custom picker before the
+ * stock dialog renders; the retirement-across-stock-fallbacks tests assert the
+ * first picker's overlay, listeners, bridge subscription and buttons are gone.
  */
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -226,6 +231,7 @@ afterEach(() => {
   (window as unknown as Record<string, unknown>).native = undefined;
   bridge = undefined as unknown as Bridge;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.__stoatPickerSources = undefined;
   window.__stoatShareResume = null;
   window.__stoatShareRemember = undefined;
@@ -569,5 +575,77 @@ describe("the custom branch", () => {
     window.dispatchEvent(new Event("resize"));
     await flush();
     expect(grid.style.gridTemplateColumns).toBe("repeat(1, minmax(0, 1fr))");
+  });
+});
+
+describe("retirement across stock fallbacks", () => {
+  test("a superseding request without a request epoch retires the first picker", async () => {
+    installNative();
+    const first = renderPicker();
+    await flush();
+    const firstOverlay = picker()!.parentElement as HTMLElement;
+    const firstShare =
+      firstOverlay.querySelector<HTMLElement>(".sp-btn-primary")!;
+    const firstCancel =
+      firstOverlay.querySelector<HTMLElement>(".sp-btn-secondary")!;
+    // The spies go in before the superseding render: retirement runs inside it,
+    // so the removals it performs are the ones recorded.
+    const removeDocument = vi.spyOn(document, "removeEventListener");
+    const removeWindow = vi.spyOn(window, "removeEventListener");
+    const sources = baseSources();
+    sources[0]!.requestId = undefined;
+    const second = renderPicker({ sources });
+    await flush();
+    expect(pickerState.dialogProps.length).toBe(1);
+    expect(document.querySelector(".stoat-picker")).toBe(null);
+    expect(document.body.contains(firstOverlay)).toBe(false);
+    expect(removeDocument).toHaveBeenCalledWith(
+      "keydown",
+      expect.any(Function),
+    );
+    expect(removeWindow).toHaveBeenCalledWith("resize", expect.any(Function));
+    expect(bridge.off).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(bridge.screenPickerCallback).not.toHaveBeenCalled();
+    firstShare.click();
+    firstCancel.click();
+    expect(first.callback).not.toHaveBeenCalled();
+    expect(bridge.screenPickerCallback).not.toHaveBeenCalled();
+    expect(first.onClose).not.toHaveBeenCalled();
+    expect(second.onClose).not.toHaveBeenCalled();
+  });
+
+  test("a superseding request from a shell without the bridge retires the first picker", async () => {
+    installNative();
+    const first = renderPicker();
+    await flush();
+    const firstOverlay = picker()!.parentElement as HTMLElement;
+    const firstShare =
+      firstOverlay.querySelector<HTMLElement>(".sp-btn-primary")!;
+    const firstCancel =
+      firstOverlay.querySelector<HTMLElement>(".sp-btn-secondary")!;
+    const removeDocument = vi.spyOn(document, "removeEventListener");
+    const removeWindow = vi.spyOn(window, "removeEventListener");
+    const win = window as unknown as { native: Record<string, unknown> };
+    delete win.native.onScreenPickerThumbnails;
+    const second = renderPicker();
+    await flush();
+    expect(pickerState.dialogProps.length).toBe(1);
+    expect(document.querySelector(".stoat-picker")).toBe(null);
+    expect(document.body.contains(firstOverlay)).toBe(false);
+    expect(removeDocument).toHaveBeenCalledWith(
+      "keydown",
+      expect.any(Function),
+    );
+    expect(removeWindow).toHaveBeenCalledWith("resize", expect.any(Function));
+    expect(bridge.off).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(bridge.screenPickerCallback).not.toHaveBeenCalled();
+    firstShare.click();
+    firstCancel.click();
+    expect(first.callback).not.toHaveBeenCalled();
+    expect(bridge.screenPickerCallback).not.toHaveBeenCalled();
+    expect(first.onClose).not.toHaveBeenCalled();
+    expect(second.onClose).not.toHaveBeenCalled();
   });
 });
