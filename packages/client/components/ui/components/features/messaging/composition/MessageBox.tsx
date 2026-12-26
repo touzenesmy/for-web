@@ -260,6 +260,7 @@ export function MessageBox(props: Props) {
                 onTyping={props.onTyping}
                 onPreviousContext={props.onEditLastMessage}
                 autoCompleteSearchSpace={props.autoCompleteSearchSpace}
+                formatting
               />
               <Show when={props.sendingAllowed}>{props.actionsEnd}</Show>
             </>

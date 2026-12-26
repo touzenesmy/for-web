@@ -17,6 +17,11 @@ import { smartLineWrapping } from "./codeMirrorLineWrap";
 import { markPlugins } from "./codeMirrorMarks";
 import { markdownTheme } from "./codeMirrorTheme";
 import { codeMirrorWidgets } from "./codeMirrorWidgets";
+import {
+  COMPOSER_MARKER,
+  registerComposerEditor,
+  unregisterComposerEditor,
+} from "./composerActions";
 
 interface Props {
   /**
@@ -65,6 +70,14 @@ interface Props {
    * Auto complete search space
    */
   autoCompleteSearchSpace?: Accessor<AutoCompleteSearchSpace>;
+
+  /**
+   * Mark this editor as a Stoat composer, so the desktop native context menu
+   * offers the composer formatting actions on top of its native items. The
+   * editor root gets the `data-stoat-composer` marker and the editor view is
+   * registered for `window.__stoatComposerFormat`.
+   */
+  formatting?: boolean;
 }
 
 const placeholderCompartment = new Compartment();
@@ -245,6 +258,16 @@ export function TextEditor2(props: Props) {
       },
     ),
   );
+
+  // Mark a composer editor for the desktop native context menu, and register
+  // its view so the menu's formatting actions can edit it. Read once: the
+  // marker never changes after creation.
+  // eslint-disable-next-line solid/reactivity
+  if (props.formatting) {
+    codeMirror.setAttribute(COMPOSER_MARKER, "");
+    registerComposerEditor(codeMirror, view);
+    onCleanup(() => unregisterComposerEditor(codeMirror));
+  }
 
   // Tear down CodeMirror's window/scroll listeners and observers, which
   // otherwise keep this editor (and the whole UI around it) alive forever
