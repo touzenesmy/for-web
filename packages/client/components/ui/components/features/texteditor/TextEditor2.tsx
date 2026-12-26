@@ -22,6 +22,7 @@ import {
   registerComposerEditor,
   unregisterComposerEditor,
 } from "./composerActions";
+import { spellcheckNudge } from "./spellcheckNudge";
 
 interface Props {
   /**
@@ -132,6 +133,19 @@ export function TextEditor2(props: Props) {
     },
   ]);
 
+  let refreshingSpellcheck = false;
+  const refreshSpellcheck = (editorView: EditorView) => {
+    if (!editorView.dom.isConnected) return;
+    const specs = spellcheckNudge(editorView.state.doc.length);
+    if (!specs.length) return;
+    refreshingSpellcheck = true;
+    try {
+      for (const spec of specs) editorView.dispatch(spec);
+    } finally {
+      refreshingSpellcheck = false;
+    }
+  };
+
   /**
    * CodeMirror instance
    */
@@ -183,7 +197,7 @@ export function TextEditor2(props: Props) {
         /* Handle change event */
         // eslint-disable-next-line solid/reactivity
         EditorView.updateListener.of((view) => {
-          if (view.docChanged) {
+          if (view.docChanged && !refreshingSpellcheck) {
             const text = view.state.doc.toString().trim();
             props.onChange?.(text);
             if (text) props.onTyping?.();
@@ -287,6 +301,8 @@ export function TextEditor2(props: Props) {
             },
           }),
         );
+
+        refreshSpellcheck(view);
       }, 0),
   );
 
