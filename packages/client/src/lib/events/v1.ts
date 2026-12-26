@@ -286,6 +286,49 @@ type ReadyData = {
   entitlements: Entitlement[];
 };
 
+const pendingVoiceStates = new Map<
+  string,
+  { data: Partial<UserVoiceState>; at: number }
+>();
+const PENDING_VOICE_STATE_TTL = 30_000;
+const PENDING_VOICE_STATE_MAX = 64;
+
+function stashPendingVoiceState(
+  channelId: string,
+  id: string,
+  data: Partial<UserVoiceState>,
+) {
+  const now = Date.now();
+  for (const [key, entry] of pendingVoiceStates) {
+    if (now - entry.at > PENDING_VOICE_STATE_TTL) {
+      pendingVoiceStates.delete(key);
+    }
+  }
+  const key = channelId + ":" + id;
+  const existing = pendingVoiceStates.get(key);
+  pendingVoiceStates.set(key, {
+    data: { ...existing?.data, ...data },
+    at: now,
+  });
+  while (pendingVoiceStates.size > PENDING_VOICE_STATE_MAX) {
+    const oldest = pendingVoiceStates.keys().next().value;
+    if (oldest === undefined) break;
+    pendingVoiceStates.delete(oldest);
+  }
+}
+
+function drainPendingVoiceState(
+  channelId: string,
+  id: string,
+): Partial<UserVoiceState> | undefined {
+  const key = channelId + ":" + id;
+  const entry = pendingVoiceStates.get(key);
+  if (!entry) return undefined;
+  pendingVoiceStates.delete(key);
+  if (Date.now() - entry.at > PENDING_VOICE_STATE_TTL) return undefined;
+  return entry.data;
+}
+
 /**
  * Handle an event for the Client
  * @param client Client
@@ -1068,10 +1111,17 @@ export async function handleEvent(
     case "VoiceChannelJoin": {
       const channel = client.channels.getOrPartial(event.id);
       if (channel) {
-        channel.voiceParticipants.set(
-          event.state.id,
-          new VoiceParticipant(client, event.state),
-        );
+        const existing = channel.voiceParticipants.get(event.state.id);
+        if (!existing || existing.joinedAt.getTime() < event.state.joined_at) {
+          channel.voiceParticipants.set(
+            event.state.id,
+            new VoiceParticipant(client, event.state),
+          );
+        }
+        const pending = drainPendingVoiceState(event.id, event.state.id);
+        if (pending) {
+          channel.voiceParticipants.get(event.state.id)?.update(pending);
+        }
         // todo: event
       }
       break;
@@ -1091,7 +1141,15 @@ export async function handleEvent(
     case "UserVoiceStateUpdate": {
       const channel = client.channels.getOrPartial(event.channel_id);
       if (channel) {
-        channel.voiceParticipants.get(event.id)?.update(event.data);
+        const existing = channel.voiceParticipants.get(event.id);
+        if (existing) {
+          existing.update(event.data);
+        } else {
+          // The record is created by VoiceChannelJoin, and the two events ride
+          // different topics, so an update that lands before the Join would be
+          // dropped. Keep it for the Join to apply.
+          stashPendingVoiceState(event.channel_id, event.id, event.data);
+        }
         // todo: event
       }
       break;
