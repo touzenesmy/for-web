@@ -65,6 +65,7 @@ export function EditMessage(props: { message: Message }) {
           onChange={state.draft.setEditingMessageContent}
           initialValue={initialValue}
           autoCompleteSearchSpace={searchSpace}
+          formatting
         />
       </EditorBox>
 
