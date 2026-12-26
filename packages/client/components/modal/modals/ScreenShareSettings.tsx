@@ -27,8 +27,9 @@ export function ScreenShareSettingsModal(
   });
 
   async function onSubmit() {
+    // The quality choice applies whether or not the picker is remembered
+    voice.screenShareQuality = group.controls.qualityName.value;
     if (group.controls.dontAsk.value) {
-      voice.screenShareQuality = group.controls.qualityName.value;
       voice.screenShareQualityAsk = false;
       voice.screenShareAudio = group.controls.audio.value;
     }

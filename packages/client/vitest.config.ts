@@ -27,5 +27,12 @@ export default defineConfig({
     // component opt in with its own `@vitest-environment` docblock.
     environment: "node",
     include: ["**/*.test.ts"],
+    server: {
+      deps: {
+        // solid-forms core imports the `fast-deep-equal/es6` directory, which
+        // Node's ESM loader rejects; inlining keeps Vite's resolver in the loop.
+        inline: ["solid-forms"],
+      },
+    },
   },
 });

@@ -23,17 +23,6 @@ if (
   const originalMediaCall = navigator.mediaDevices.getDisplayMedia;
 
   navigator.mediaDevices.getDisplayMedia = async function (opts) {
-    // Hard overwrite the track constraints so that we -never ever- get a track
-    // that is over 720p when requesting a new video track
-    if (opts && opts.video && typeof opts.video === "object") {
-      opts.video = {
-        ...opts.video,
-        frameRate: { ideal: 5, max: 5 },
-        width: { ideal: 640, max: 640 },
-        height: { ideal: 480, max: 480 },
-      };
-    }
-
     const stream: MediaStream = await originalMediaCall.call(this, opts);
 
     let isWayland = false;
