@@ -241,7 +241,13 @@ const PICKER_CSS = [
 
 const setStyle = (node: HTMLElement, styles: Record<string, string>) => {
   try {
-    for (const k in styles) node.style.setProperty(k, styles[k]);
+    for (const k in styles) {
+      // setProperty takes CSS names, not CSSOM's camelCase property names.
+      const property = k.startsWith("--")
+        ? k
+        : k.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
+      node.style.setProperty(property, styles[k]);
+    }
   } catch {
     // Best-effort styling: a throw leaves the remaining properties unapplied.
   }

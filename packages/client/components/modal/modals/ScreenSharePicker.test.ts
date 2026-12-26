@@ -576,6 +576,18 @@ describe("the custom branch", () => {
     await flush();
     expect(grid.style.gridTemplateColumns).toBe("repeat(1, minmax(0, 1fr))");
   });
+
+  test("the overlay applies its positioning and layer styles as CSS properties", async () => {
+    installNative();
+    renderPicker();
+    await flush();
+    const overlay = picker()!.parentElement as HTMLElement;
+    expect(overlay.style.position).toBe("fixed");
+    expect(overlay.style.inset).toBe("0");
+    expect(overlay.style.zIndex).toBe("1300");
+    expect(overlay.style.justifyContent).toBe("center");
+    expect(overlay.style.alignItems).toBe("center");
+  });
 });
 
 describe("retirement across stock fallbacks", () => {
