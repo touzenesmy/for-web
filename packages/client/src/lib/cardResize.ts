@@ -33,12 +33,14 @@
  *     of sitting in a strip below it. Docs: CUSTOMIZATIONS.md §1.4 / §1.2k.
  *
  * An exit from fullscreen that does not go through the button (Esc, the OS
- * gesture, a script) must still put the card back. The client listens for
- * fullscreenchange on #floating, but the event fires at the document and never
- * reaches a descendant, so the layout stayed on "fullscreen" and the card kept
- * its 100dvh box over the sidebar; resetFullscreenLayout() resets it from the
- * document event, with a grace period so an in-flight requestFullscreen() is not
- * undone, and the 250 ms tick recovers an exit whose event was missed.
+ * gesture, a script) must still put the card back. fullscreenchange is fired at
+ * the fullscreen element — #floating here — and bubbles to the document, so a
+ * listener on #floating sees it only when that element is the target; the
+ * document listener sees every exit, whatever element the event targets, and
+ * resets the layout. Without that listener the layout stayed on "fullscreen" and
+ * the card kept its 100dvh box over the sidebar. resetFullscreenLayout() resets
+ * it with a grace period so an in-flight requestFullscreen() is not undone, and
+ * the 250 ms tick recovers an exit whose event was missed.
  *
  * The card is also widened to fit its action bar (fitCards): the floating mini
  * card is 300 px while the controls (after the Soundboard button) need ~356 px

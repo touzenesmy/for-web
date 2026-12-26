@@ -157,8 +157,9 @@ export function VoiceCallCardContext(props: { children: JSX.Element }) {
   onCleanup(() => dispose?.());
 
   onMount(() => {
-    // The stock resizer used to listen for `fullscreenchange` on `#floating`, where
-    // it never arrives: the event fires on `document`. The resizer listens there.
+    // The stock resizer listened for `fullscreenchange` on `#floating`, which the
+    // event targets and from where it bubbles to the document; listening on the
+    // document catches every exit, whatever element the event targets.
     dispose = mountCardResize(voice);
   });
 
