@@ -27,6 +27,9 @@ const Base = styled("div", {
 export function ContextMenu(props: ComponentProps<typeof Base>) {
   return (
     <Base
+      // the desktop client asks the page whether a right-click landed inside one of
+      // these menus, so the marker has to be stable on the root of every menu
+      data-stoat-context-menu
       // prevent context menu closing itself before click event
       onpointerdown={(e) => e.stopImmediatePropagation()}
       // Prevent context menu closing the picker.
