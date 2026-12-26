@@ -39,6 +39,14 @@ export function ScreenSharePickerModal(
   )
     return <span style={{ display: "none" }} />;
 
+  // A superseding request can fall back to stock — no request epoch, or a shell
+  // without the bridge — and the stock dialog registers no entry of its own:
+  // retire the live custom picker first, so a superseded card grid is never left
+  // live behind the stock modal. Idempotent through the settled flag, a no-op on
+  // the builder-throws path (its half-built entry is already retired), and never
+  // reached on the custom path, which retires inside the builder.
+  if (latestPickerEntry) retirePickerEntry(latestPickerEntry);
+
   const group = createFormGroup({
     qualityName: createFormControl<ScreenShareQualityName>(
       voice.screenShareQuality || "low",
@@ -173,11 +181,11 @@ let latestPickerEntry: PickerEntry | null = null;
 /**
  * The one retirement path, idempotent through the settled flag: entry settled,
  * cleanup (resize listener + bridge subscription) released, keydown listener
- * off, overlay detached. finish() (submit/cancel), a superseding open() and the
- * component unmount share it, so a retired entry can no longer submit, cancel,
- * or mutate the live request. Retirement never cancels: no
- * screenPickerCallback, no onClose — the shell owns the request epoch, so the
- * superseded request is cancelled shell-side.
+ * off, overlay detached. finish() (submit/cancel), a superseding open(), the
+ * modal's stock fallback and the component unmount share it, so a retired entry
+ * can no longer submit, cancel, or mutate the live request. Retirement never
+ * cancels: no screenPickerCallback, no onClose — the shell owns the request
+ * epoch, so the superseded request is cancelled shell-side.
  */
 function retirePickerEntry(entry: PickerEntry) {
   if (entry.settled) return;
@@ -256,10 +264,9 @@ function openThumbnailPicker(
   onClose: () => void,
   voice: PickerVoice,
 ): PickerEntry | null {
-  // Retirement runs before the fallback: every open supersedes the previous
-  // entry, including one that falls back to stock (which registers no entry of
-  // its own), so a superseded custom picker is never left live behind a stock
-  // modal.
+  // Every custom open supersedes the previous entry here, before it builds. An
+  // open that falls back to stock never reaches this function — the modal
+  // retires the superseded entry before the stock dialog instead.
   if (latestPickerEntry) retirePickerEntry(latestPickerEntry);
 
   const nat = window.native!;
