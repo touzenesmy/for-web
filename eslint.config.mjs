@@ -15,6 +15,9 @@ export default defineConfig([
       "**/coverage/**",
       "**/dist/**",
       "**/styled-system/**",
+
+      // assets served verbatim to the browser
+      "**/public/audio/**",
     ],
   },
   {

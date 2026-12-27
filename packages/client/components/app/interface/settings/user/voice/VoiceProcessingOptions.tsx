@@ -19,12 +19,19 @@ export function VoiceProcessingOptions() {
           icon={"blank"}
           title={<Trans>Select noise suppression</Trans>}
           options={{
-            disabled: { title: <Trans>Disabled</Trans> },
-            browser: { title: <Trans>Browser</Trans> },
+            disabled: { title: <Trans>None</Trans> },
+            browser: { title: <Trans>Standard</Trans> },
             enhanced: {
-              title: <Trans>Enhanced</Trans>,
+              title: <Trans>RNNoise</Trans>,
               description: <Trans>Powered by RNNoise</Trans>,
-              shortDesc: <Trans>Enhanced (RNNoise)</Trans>,
+              shortDesc: <Trans>RNNoise (low CPU)</Trans>,
+            },
+            dfn: {
+              title: <Trans>DeepFilterNet 3</Trans>,
+              description: (
+                <Trans>Stronger noise suppression, higher CPU</Trans>
+              ),
+              shortDesc: <Trans>DeepFilterNet 3</Trans>,
             },
           }}
           value={voice.noiseSupression}
@@ -35,7 +42,7 @@ export function VoiceProcessingOptions() {
           action={<Checkbox checked={voice.echoCancellation} />}
           onClick={() => (voice.echoCancellation = !voice.echoCancellation)}
         >
-          <Trans>Browser Echo Cancellation</Trans>
+          <Trans>Echo Cancellation</Trans>
         </CategoryButton>
         <CategoryButton
           icon="blank"

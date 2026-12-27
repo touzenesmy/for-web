@@ -20,6 +20,27 @@ import "./lib/stoatStats";
  * row exist before the first render.
  */
 import "./lib/stoatSoundboard";
+/**
+ * Evaluated on import: builds the noise engine and installs
+ * `window.__stoatNoise`, `window.__stoatAudioStats` and
+ * `window.__stoatNoiseIdle`, so the DeepFilterNet loader is on `window` before
+ * the first voice channel opens.
+ */
+import "./lib/stoatNoise";
+/**
+ * Evaluated on import: builds the chain runtime and installs `window.__stoatChain`,
+ * `window.__stoatPlayback`, `window.__stoatGate`, `window.__stoatGateStatus`,
+ * `window.__stoatChainStatus` and `window.__stoatGateMeter`, so the limiter, the
+ * gate and the Settings preview meter are on `window` before the first voice
+ * channel opens.
+ */
+import "./lib/stoatNoiseChain";
+/**
+ * Evaluated on import: builds the Settings card and installs
+ * `window.__stoatGateHelper`, so the Input sensitivity card and its meter mount
+ * on the Voice settings page as soon as the page renders.
+ */
+import "./lib/stoatNoiseGateCard";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";
