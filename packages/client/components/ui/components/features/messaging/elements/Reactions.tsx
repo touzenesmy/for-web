@@ -217,6 +217,7 @@ const ReactionBase = styled("div", {
     display: "flex",
     overflow: "hidden",
     flexDirection: "row",
+    alignItems: "center",
     gap: "var(--gap-md)",
     cursor: "pointer",
     userSelect: "none",
@@ -229,8 +230,8 @@ const ReactionBase = styled("div", {
     fontFeatureSettings: "'tnum' 1",
 
     "& img": {
-      width: "1.2em",
-      height: "1.2em",
+      width: "2.4em",
+      height: "2.4em",
       objectFit: "contain",
     },
   },
