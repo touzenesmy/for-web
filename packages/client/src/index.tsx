@@ -13,6 +13,7 @@ import "./interface/channels/voiceOnly";
  * in the graph can construct a peer connection.
  */
 import "./lib/stoatGuards";
+import "./lib/stoatSoundboard";
 import "./lib/stoatStats";
 import "./sentry";
 

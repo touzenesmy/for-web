@@ -7,7 +7,20 @@ import { RemoteTrackPublication, Track } from "livekit-client";
 
 import { useState } from "@revolt/state";
 
+import type { SinkTrack, WatchGate } from "../soundboardSink";
+import {
+  applySinkSubscription,
+  sinkMuted,
+  sinkVolume,
+} from "../soundboardSink";
 import { useVoice } from "../state";
+
+const watchGate = (): WatchGate | undefined =>
+  (
+    window as unknown as {
+      __stoatWatch?: WatchGate;
+    }
+  ).__stoatWatch;
 
 export function RoomAudioManager() {
   const voice = useVoice();
@@ -37,8 +50,8 @@ export function RoomAudioManager() {
     const tracks = filteredTracks();
     console.info("[rtc] filtered tracks", filteredTracks());
     for (const track of tracks) {
-      (track.publication as RemoteTrackPublication).setSubscribed(true);
-      console.info(track.publication);
+      applySinkSubscription(track as unknown as SinkTrack, watchGate());
+      console.info(track.publication as RemoteTrackPublication);
     }
   });
 
@@ -48,18 +61,13 @@ export function RoomAudioManager() {
         {(track) => (
           <AudioTrack
             trackRef={track()}
-            volume={
-              state.voice.outputVolume *
-              (track().source === Track.Source.ScreenShareAudio
-                ? state.voice.getScreenShareVolume(track().participant.identity)
-                : state.voice.getUserVolume(track().participant.identity))
-            }
-            muted={
-              (track().source === Track.Source.ScreenShareAudio
-                ? state.voice.getScreenShareMuted(track().participant.identity)
-                : state.voice.getUserMuted(track().participant.identity)) ||
-              voice.deafen()
-            }
+            volume={sinkVolume(state.voice, track() as unknown as SinkTrack)}
+            muted={sinkMuted(
+              state.voice,
+              track() as unknown as SinkTrack,
+              watchGate(),
+              voice.deafen(),
+            )}
             enableBoosting
           />
         )}

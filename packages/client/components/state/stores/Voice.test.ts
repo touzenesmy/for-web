@@ -46,3 +46,32 @@ describe("Voice store: push to talk", () => {
     ).toBe(200);
   });
 });
+
+describe("Voice store: soundboard volume", () => {
+  const store = new Voice({} as State);
+
+  test("defaults to full volume and unmuted", () => {
+    expect(store.default().soundboardVolume).toBe(1.0);
+    expect(store.default().soundboardMuted).toBe(false);
+    expect(store.clean({}).soundboardVolume).toBe(1.0);
+    expect(store.clean({}).soundboardMuted).toBe(false);
+  });
+
+  test("clamps the stored volume to 0..2", () => {
+    expect(store.clean({ soundboardVolume: 0.4 }).soundboardVolume).toBe(0.4);
+    expect(store.clean({ soundboardVolume: -1 }).soundboardVolume).toBe(0);
+    expect(store.clean({ soundboardVolume: 5 }).soundboardVolume).toBe(2);
+    expect(
+      store.clean({ soundboardVolume: "1" as unknown as number })
+        .soundboardVolume,
+    ).toBe(1.0);
+  });
+
+  test("keeps a stored mute boolean and ignores non-booleans", () => {
+    expect(store.clean({ soundboardMuted: true }).soundboardMuted).toBe(true);
+    expect(
+      store.clean({ soundboardMuted: "yes" as unknown as boolean })
+        .soundboardMuted,
+    ).toBe(false);
+  });
+});
