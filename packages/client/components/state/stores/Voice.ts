@@ -50,6 +50,8 @@ export interface TypeVoice {
 
   inputVolume: number;
   outputVolume: number;
+  soundboardVolume: number;
+  soundboardMuted: boolean;
   deafen: boolean;
   micOn: boolean;
 
@@ -97,6 +99,8 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
       screenShareAudio: true,
       inputVolume: 1.0,
       outputVolume: 1.0,
+      soundboardVolume: 1.0,
+      soundboardMuted: false,
       deafen: false,
       micOn: true,
       inputMode: "voice_activity",
@@ -168,6 +172,14 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
 
     if (typeof input.outputVolume === "number") {
       data.outputVolume = input.outputVolume;
+    }
+
+    if (typeof input.soundboardVolume === "number") {
+      data.soundboardVolume = Math.min(2, Math.max(0, input.soundboardVolume));
+    }
+
+    if (typeof input.soundboardMuted === "boolean") {
+      data.soundboardMuted = input.soundboardMuted;
     }
 
     if (typeof input.deafen === "boolean") {
@@ -374,6 +386,20 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
   }
 
   /**
+   * Set soundboard volume
+   */
+  set soundboardVolume(value: number) {
+    this.set("soundboardVolume", value);
+  }
+
+  /**
+   * Set soundboard mute
+   */
+  set soundboardMuted(value: boolean) {
+    this.set("soundboardMuted", value);
+  }
+
+  /**
    * Set output volume
    */
   set outputVolume(value: number) {
@@ -469,6 +495,20 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
    */
   get outputVolume(): number {
     return this.get().outputVolume;
+  }
+
+  /**
+   * Get soundboard volume
+   */
+  get soundboardVolume(): number {
+    return this.get().soundboardVolume;
+  }
+
+  /**
+   * Get soundboard mute
+   */
+  get soundboardMuted(): boolean {
+    return this.get().soundboardMuted;
   }
 
   /**

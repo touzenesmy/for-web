@@ -3,10 +3,15 @@ import { AudioTrack, useTracks } from "solid-livekit-components";
 
 import { getTrackReferenceId, isLocal } from "@livekit/components-core";
 import { Key } from "@solid-primitives/keyed";
-import { RemoteTrackPublication, Track } from "livekit-client";
+import { Track } from "livekit-client";
 
 import { useState } from "@revolt/state";
 
+import {
+  applyTrackSubscription,
+  soundboardMutedFor,
+  soundboardVolumeFor,
+} from "../soundboardSink";
 import { useVoice } from "../state";
 
 export function RoomAudioManager() {
@@ -37,7 +42,7 @@ export function RoomAudioManager() {
     const tracks = filteredTracks();
     console.info("[rtc] filtered tracks", filteredTracks());
     for (const track of tracks) {
-      (track.publication as RemoteTrackPublication).setSubscribed(true);
+      applyTrackSubscription(track);
       console.info(track.publication);
     }
   });
@@ -48,18 +53,8 @@ export function RoomAudioManager() {
         {(track) => (
           <AudioTrack
             trackRef={track()}
-            volume={
-              state.voice.outputVolume *
-              (track().source === Track.Source.ScreenShareAudio
-                ? state.voice.getScreenShareVolume(track().participant.identity)
-                : state.voice.getUserVolume(track().participant.identity))
-            }
-            muted={
-              (track().source === Track.Source.ScreenShareAudio
-                ? state.voice.getScreenShareMuted(track().participant.identity)
-                : state.voice.getUserMuted(track().participant.identity)) ||
-              voice.deafen()
-            }
+            volume={soundboardVolumeFor(track(), state.voice)}
+            muted={soundboardMutedFor(track(), state.voice, voice.deafen())}
             enableBoosting
           />
         )}
