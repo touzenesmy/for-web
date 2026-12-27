@@ -799,6 +799,35 @@ describe("panel DOM", () => {
     );
   });
 
+  test("appends the panel rules to a style element the settings slice wrote", () => {
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = "#stoat-soundboard-tab.on{background:blue;}";
+    document.head.appendChild(style);
+    const panel = createSoundboardPanel(engine, {
+      store: () => engine.store,
+    });
+    panel.openPanel();
+    const css = document.getElementById(STYLE_ID)?.textContent ?? "";
+    expect(css).toContain("#stoat-soundboard-tab.on{background:blue;}");
+    expect(css).toContain("#stoat-soundboard-panel{");
+    panel.ensureStyle();
+    expect(document.querySelectorAll("#" + STYLE_ID).length).toBe(1);
+    expect(document.getElementById(STYLE_ID)?.textContent).toBe(css);
+  });
+
+  test("does not append the panel rules to a style element it wrote itself", () => {
+    const panel = createSoundboardPanel(engine, {
+      store: () => engine.store,
+    });
+    panel.ensureStyle();
+    const css = document.getElementById(STYLE_ID)?.textContent ?? "";
+    panel.ensureStyle();
+    expect(document.querySelectorAll("#" + STYLE_ID).length).toBe(1);
+    expect(document.getElementById(STYLE_ID)?.textContent).toBe(css);
+    expect(css).toContain("#stoat-soundboard-panel{");
+  });
+
   test("the refresh button refreshes without closing the panel", () => {
     const panel = mount();
     panel.openPanel();
