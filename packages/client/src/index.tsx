@@ -35,6 +35,12 @@ import "./lib/stoatNoise";
  * channel opens.
  */
 import "./lib/stoatNoiseChain";
+/**
+ * Evaluated on import: builds the Settings card and installs
+ * `window.__stoatGateHelper`, so the Input sensitivity card and its meter mount
+ * on the Voice settings page as soon as the page renders.
+ */
+import "./lib/stoatNoiseGateCard";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";
