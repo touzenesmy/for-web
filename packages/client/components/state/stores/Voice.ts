@@ -1,16 +1,20 @@
+import type { NoiseChainVoiceStore } from "@stoat/lib/noiseChain";
+import type { StoatNoiseChainGateApi } from "@stoat/lib/stoatNoiseChain";
+
 import { State } from "..";
 
 import { AbstractStore } from ".";
 
 /**
- * Possible noise suppresion states. Browser is browser noise suppresion and enhanced is machine learning suppression via RNNoise.
+ * Possible noise suppresion states. Browser is browser noise suppresion, enhanced is machine learning suppression via RNNoise and dfn is DeepFilterNet 3.
  */
-export type NoiseSuppresionState = "disabled" | "browser" | "enhanced";
+export type NoiseSuppresionState = "disabled" | "browser" | "enhanced" | "dfn";
 
 const NoiseSuppresionStates: NoiseSuppresionState[] = [
   "disabled",
   "browser",
   "enhanced",
+  "dfn",
 ];
 
 /**
@@ -50,6 +54,7 @@ export interface TypeVoice {
 
   inputVolume: number;
   outputVolume: number;
+  inputSensitivityDb: number;
   soundboardVolume: number;
   soundboardMuted: boolean;
   deafen: boolean;
@@ -68,7 +73,38 @@ export interface TypeVoice {
 }
 
 /**
- * Handles enabling and disabling client experiments.
+ * The globals the store touches: its own registration, which the noise chain,
+ * the soundboard panel and the Settings card read, and the gate runtime the
+ * Settings card drives
+ */
+export interface StoatVoiceGlobals {
+  /** The store the chain, the soundboard panel and the Settings card read back */
+  __stoatVoiceStore?: NoiseChainVoiceStore | null;
+  __stoatGate?: StoatNoiseChainGateApi | null;
+}
+
+/** The event the store dispatches whenever the gate config changes */
+const GATE_CHANGED = "stoat-voice-gate-changed";
+
+/** The window view, empty off the browser */
+const globals = (): StoatVoiceGlobals =>
+  typeof window === "undefined" ? {} : (window as unknown as StoatVoiceGlobals);
+
+/** Push the store's sensitivity and input mode to every live gate node */
+const applyGate = (store: Voice): void => {
+  const gate = globals().__stoatGate;
+  if (gate) gate.apply(store);
+};
+
+/** Dispatch `stoat-voice-gate-changed`; a no-op off the browser */
+const dispatchGateChanged = (): void => {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(GATE_CHANGED));
+};
+
+/**
+ * Handles the voice settings: the audio devices, the input and output levels,
+ * the noise suppression, and push to talk.
  */
 export class Voice extends AbstractStore<"voice", TypeVoice> {
   /**
@@ -77,6 +113,11 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
    */
   constructor(state: State) {
     super(state, "voice");
+
+    if (typeof window !== "undefined") {
+      /** `get()` is protected, so the store publishes itself through the view */
+      globals().__stoatVoiceStore = this as unknown as NoiseChainVoiceStore;
+    }
   }
 
   /**
@@ -99,6 +140,7 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
       screenShareAudio: true,
       inputVolume: 1.0,
       outputVolume: 1.0,
+      inputSensitivityDb: -60,
       soundboardVolume: 1.0,
       soundboardMuted: false,
       deafen: false,
@@ -200,6 +242,13 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
       input.pushToTalkReleaseDelay <= 2000
     ) {
       data.pushToTalkReleaseDelay = input.pushToTalkReleaseDelay;
+    }
+
+    if (typeof input.inputSensitivityDb === "number") {
+      data.inputSensitivityDb = Math.min(
+        -10,
+        Math.max(-80, input.inputSensitivityDb),
+      );
     }
 
     if (typeof input.userVolumes === "object") {
@@ -544,6 +593,7 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
    */
   set inputMode(value: InputMode) {
     this.set("inputMode", value);
+    applyGate(this);
   }
 
   /**
@@ -565,5 +615,21 @@ export class Voice extends AbstractStore<"voice", TypeVoice> {
    */
   get pushToTalkReleaseDelay(): number {
     return this.get().pushToTalkReleaseDelay;
+  }
+
+  /**
+   * Set the noise gate threshold, in dB, and re-apply it to every live gate
+   */
+  set inputSensitivityDb(value: number) {
+    this.set("inputSensitivityDb", value);
+    applyGate(this);
+    dispatchGateChanged();
+  }
+
+  /**
+   * Get the noise gate threshold, in dB
+   */
+  get inputSensitivityDb(): number {
+    return this.get().inputSensitivityDb;
   }
 }

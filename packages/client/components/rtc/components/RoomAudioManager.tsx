@@ -1,5 +1,5 @@
 import { createEffect, createMemo } from "solid-js";
-import { AudioTrack, useTracks } from "solid-livekit-components";
+import { useTracks } from "solid-livekit-components";
 
 import { getTrackReferenceId, isLocal } from "@livekit/components-core";
 import { Key } from "@solid-primitives/keyed";
@@ -13,6 +13,7 @@ import {
   soundboardVolumeFor,
 } from "../soundboardSink";
 import { useVoice } from "../state";
+import { RoomAudioTrack } from "./RoomAudioTrack";
 
 export function RoomAudioManager() {
   const voice = useVoice();
@@ -51,7 +52,7 @@ export function RoomAudioManager() {
     <div style={{ display: "none" }}>
       <Key each={filteredTracks()} by={(item) => getTrackReferenceId(item)}>
         {(track) => (
-          <AudioTrack
+          <RoomAudioTrack
             trackRef={track()}
             volume={soundboardVolumeFor(track(), state.voice)}
             muted={soundboardMutedFor(track(), state.voice, voice.deafen())}
