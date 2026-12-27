@@ -20,6 +20,13 @@ import "./lib/stoatStats";
  * row exist before the first render.
  */
 import "./lib/stoatSoundboard";
+/**
+ * Evaluated on import: builds the noise engine and installs
+ * `window.__stoatNoise`, `window.__stoatAudioStats` and
+ * `window.__stoatNoiseIdle`, so the DeepFilterNet loader is on `window` before
+ * the first voice channel opens.
+ */
+import "./lib/stoatNoise";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";
