@@ -12,13 +12,13 @@
  *     `MutationObserver` are the installer's; the panel subscribes to
  *     `engine.subscribe` instead and takes an optional `intervalMs` when the
  *     installer wants polling instead of notifications
- *   - `renderSbCard()` and the `window.__stoatSbRights` upload-button visibility
- *     belong to the settings slice, so `render()` ends in an `onRender` hook
+ *   - `renderSbCard()` belongs to the settings slice, so `render()` ends in an
+ *     `onRender` hook; the panel keeps its own upload label and hides it when the
+ *     user may not customise, reading `deps.rights` or falling back to `engine.rights()`
  *   - the patch read the live voice store off `window.__stoatVoiceStore`; the panel
  *     writes `soundboardVolume`/`soundboardMuted` through a `store` dep instead
- *   - the engine exposes no playing-state getter, so a tile's `playing` class reads
- *     `deps.playingClip` when the installer supplies one and falls back to the clip
- *     this panel last started
+ *   - a tile's `playing` class reads the engine's live playing clip, and
+ *     `deps.playingClip` overrides it when the installer knows better
  *   - the patch kept one CSS string shared with the settings card; this keeps the
  *     panel-scoped rules and the visually hidden file input, and the settings slice
  *     adds its own rules
@@ -45,6 +45,8 @@ export interface SoundboardPanelDeps {
   isDialogOpen?: () => boolean;
   /** The clip published in the call, when something outside the panel knows */
   playingClip?: () => SoundboardClip | null | undefined;
+  /** Whether the user may upload; defaults to `engine.rights()` */
+  rights?: () => boolean | null | undefined;
   /** Runs at the end of every `render()`; the settings slice refreshes its card */
   onRender?: () => void;
   /** Poll `syncPanel()` this often instead of only on engine notifications */
@@ -147,13 +149,13 @@ export function createSoundboardPanel(
   let muteEl: HTMLInputElement | null = null;
   let statusEl: HTMLElement | null = null;
   let btnEl: HTMLElement | null = null;
+  let addEl: HTMLElement | null = null;
 
   let panelOpen = false;
   let dragging = false;
   let searchQ = "";
   let listSig = "";
   let dialogsOpen = false;
-  let playing: SoundboardClip | null = null;
   let wired = false;
   let interval: ReturnType<typeof setInterval> | null = null;
   let unsubscribe: (() => void) | null = null;
@@ -163,10 +165,16 @@ export function createSoundboardPanel(
     return read ? read() : null;
   }
 
-  /** The clip published in the call: the injected reader wins over our mirror */
+  /** Whether the user may upload: `deps.rights` wins over the engine */
+  function canManage(): boolean {
+    const read = deps?.rights;
+    return read ? !!read() : engine.rights();
+  }
+
+  /** The clip published in the call: the injected reader wins over the engine */
   function playingClip(): SoundboardClip | null {
     const injected = deps?.playingClip?.();
-    return injected ?? playing;
+    return injected ?? engine.playingClip();
   }
 
   function uploadFile(file: SoundboardUploadFile): void {
@@ -221,6 +229,7 @@ export function createSoundboardPanel(
     const addLabel = document.createElement("label");
     addLabel.className = "sb-add";
     addLabel.textContent = "Upload clip";
+    addEl = addLabel;
     const fileInput = document.createElement("input");
     fileInput.id = "stoat-soundboard-upload";
     fileInput.type = "file";
@@ -283,6 +292,7 @@ export function createSoundboardPanel(
     panel.appendChild(row);
     panel.appendChild(statusEl);
     document.body.appendChild(panel);
+    if (addEl) addEl.style.display = canManage() ? "" : "none";
   }
 
   function openPanel(): void {
@@ -388,7 +398,6 @@ export function createSoundboardPanel(
     body.setAttribute("tabindex", "0");
     body.setAttribute("aria-label", "Preview " + clip.label);
     body.addEventListener("click", () => {
-      playing = null;
       engine.preview(clip);
     });
     body.addEventListener("keydown", (e) => {
@@ -428,7 +437,6 @@ export function createSoundboardPanel(
     prev.setAttribute("aria-label", "Preview " + clip.label);
     if (!clip.playable) prev.disabled = true;
     prev.addEventListener("click", () => {
-      playing = null;
       engine.preview(clip);
     });
     const pb = document.createElement("button");
@@ -438,7 +446,6 @@ export function createSoundboardPanel(
     pb.setAttribute("aria-label", "Play in call");
     if (!clip.playable) pb.disabled = true;
     pb.addEventListener("click", () => {
-      playing = clip;
       engine.play(clip);
     });
     actions.appendChild(prev);
@@ -571,6 +578,7 @@ export function createSoundboardPanel(
     renderVolume();
     renderStatus();
     positionPanel();
+    if (addEl) addEl.style.display = canManage() ? "" : "none";
     deps?.onRender?.();
   }
 
@@ -659,12 +667,12 @@ export function createSoundboardPanel(
     volVal = null;
     muteEl = null;
     statusEl = null;
+    addEl = null;
     panelOpen = false;
     dragging = false;
     searchQ = "";
     listSig = "";
     dialogsOpen = false;
-    playing = null;
   }
 
   wire();

@@ -1509,6 +1509,67 @@ describe("play", () => {
   });
 });
 
+describe("playing state", () => {
+  test("the playing clip is null until play, then the live clip", async () => {
+    const h = createHarness();
+    const row = await liveRow(h);
+    expect(h.engine.playingClip()).toBeNull();
+    h.engine.play(row);
+    expect(h.engine.playingClip()).toBe(row);
+  });
+
+  test("stop clears the playing clip", async () => {
+    const h = createHarness();
+    const row = await liveRow(h);
+    h.engine.play(row);
+    h.engine.stop();
+    expect(h.engine.playingClip()).toBeNull();
+  });
+
+  test("the tail timer clearing playback clears the playing clip", async () => {
+    const h = createHarness();
+    const row = await liveRow(h);
+    h.engine.play(row);
+    vi.useFakeTimers();
+    h.ctx.sources[0].onended?.();
+    await vi.advanceTimersByTimeAsync(299);
+    expect(h.engine.playingClip()).toBe(row);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.engine.playingClip()).toBeNull();
+  });
+
+  test("a rejected publish clears the playing clip", async () => {
+    const h = createHarness();
+    const row = await liveRow(h);
+    h.engine.play(row);
+    h.publishStubs[0].catchCb?.();
+    expect(h.engine.playingClip()).toBeNull();
+  });
+
+  test("a throwing publish clears the playing clip", async () => {
+    const h = createHarness({ publishMode: "throw" });
+    const row = await liveRow(h);
+    h.engine.play(row);
+    expect(h.engine.playingClip()).toBeNull();
+  });
+
+  test("a refused play leaves the playing clip null", async () => {
+    const h = createHarness();
+    const row = await liveRow(h);
+    h.storage.set(KILL_KEY, "off");
+    h.engine.play(row);
+    expect(h.engine.playingClip()).toBeNull();
+  });
+
+  test("playing the live clip again clears the playing clip", async () => {
+    const h = createHarness();
+    const row = await liveRow(h);
+    h.engine.play(row);
+    h.engine.play(row);
+    expect(h.engine.playingClip()).toBeNull();
+  });
+});
+
 describe("preview", () => {
   test("the preview graph taps the analyser without publishing", async () => {
     const h = createHarness();

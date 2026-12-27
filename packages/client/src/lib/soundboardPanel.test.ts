@@ -91,6 +91,7 @@ class FakeEngine implements SoundboardEngine {
   frequent: FrequentRanked[] = [];
   store: SoundboardVoiceStore = {};
   currentPreview: SoundboardPreview | null = null;
+  liveClip: SoundboardClip | null = null;
   listeners = new Set<() => void>();
   statusMsg = "";
   rtc = "CONNECTED";
@@ -115,6 +116,7 @@ class FakeEngine implements SoundboardEngine {
   pushChecks = 0;
   disposes = 0;
   bumps: string[] = [];
+  refusePlay = false;
   plays: SoundboardClip[] = [];
   previews: SoundboardClip[] = [];
   uploads: SoundboardUploadFile[] = [];
@@ -147,15 +149,32 @@ class FakeEngine implements SoundboardEngine {
   play(clip: SoundboardClip): void {
     this.plays.push(clip);
     this.currentPreview = null;
+    if (this.refusePlay) {
+      this.notify();
+      return;
+    }
+    if (this.liveClip === clip) {
+      this.liveClip = null;
+      this.notify();
+      return;
+    }
+    this.liveClip = clip;
     this.notify();
   }
 
   stop(): void {
     this.stops++;
+    this.liveClip = null;
+    this.notify();
+  }
+
+  playingClip(): SoundboardClip | null {
+    return this.liveClip;
   }
 
   preview(clip: SoundboardClip): void {
     this.previews.push(clip);
+    this.liveClip = null;
     this.currentPreview = {
       clip,
       src: fakeSrc(),
@@ -549,6 +568,15 @@ function tileFor(id: string): HTMLElement {
   return tile;
 }
 
+/** The upload label the panel keeps as the first control of its row */
+function addEl(): HTMLElement {
+  const el = document.querySelector<HTMLElement>(
+    "#stoat-soundboard-panel .sb-add",
+  );
+  if (!el) throw new Error("no upload control");
+  return el;
+}
+
 /** The one element matching a selector */
 function one(root: Element, sel: string): HTMLElement {
   const el = root.querySelector<HTMLElement>(sel);
@@ -820,6 +848,33 @@ describe("upload", () => {
     expect(seen).toEqual([file]);
     expect(engine.uploads).toEqual([]);
   });
+
+  test("keeps the upload control visible for a member who may customise", () => {
+    engine.rightsOn = true;
+    mount().openPanel();
+    expect(getComputedStyle(addEl()).display).not.toBe("none");
+  });
+
+  test("hides the upload control for a plain member and shows it again", () => {
+    const panel = mount();
+    engine.rightsOn = false;
+    panel.openPanel();
+    expect(getComputedStyle(addEl()).display).toBe("none");
+    engine.rightsOn = true;
+    panel.render();
+    expect(getComputedStyle(addEl()).display).not.toBe("none");
+  });
+
+  test("honours an injected rights reader over the engine", () => {
+    let mayManage = false;
+    engine.rightsOn = true;
+    const panel = mount({ rights: () => mayManage });
+    panel.openPanel();
+    expect(getComputedStyle(addEl()).display).toBe("none");
+    mayManage = true;
+    panel.render();
+    expect(getComputedStyle(addEl()).display).not.toBe("none");
+  });
 });
 
 describe("clip list", () => {
@@ -956,6 +1011,48 @@ describe("clip list", () => {
     search.value = "🔊";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     expect(tilesIn(serverGrid()).length).toBe(2);
+  });
+});
+
+describe("playing class", () => {
+  test("marks the played tile and drops the class when the engine stops", () => {
+    const a = clip("a");
+    engine.clipList = [a];
+    mount().openPanel();
+    click(one(tileFor("a"), "[data-stoat-soundboard-play]"));
+    expect(tileFor("a").getAttribute("class")).toContain("playing");
+    engine.stop();
+    expect(tileFor("a").getAttribute("class")).not.toContain("playing");
+  });
+
+  test("a refused play does not mark the tile playing", () => {
+    const a = clip("a");
+    engine.clipList = [a];
+    mount().openPanel();
+    engine.refusePlay = true;
+    click(one(tileFor("a"), "[data-stoat-soundboard-play]"));
+    expect(engine.plays).toEqual([a]);
+    expect(tileFor("a").getAttribute("class")).not.toContain("playing");
+  });
+
+  test("playing the live clip again clears the class", () => {
+    const a = clip("a");
+    engine.clipList = [a];
+    mount().openPanel();
+    click(one(tileFor("a"), "[data-stoat-soundboard-play]"));
+    expect(tileFor("a").getAttribute("class")).toContain("playing");
+    click(one(tileFor("a"), "[data-stoat-soundboard-play]"));
+    expect(tileFor("a").getAttribute("class")).not.toContain("playing");
+  });
+
+  test("Preview clears the playing class", () => {
+    const a = clip("a");
+    engine.clipList = [a];
+    mount().openPanel();
+    click(one(tileFor("a"), "[data-stoat-soundboard-play]"));
+    click(one(tileFor("a"), "[data-stoat-soundboard-preview]"));
+    expect(tileFor("a").getAttribute("class")).toContain("previewing");
+    expect(tileFor("a").getAttribute("class")).not.toContain("playing");
   });
 });
 
@@ -1337,7 +1434,7 @@ describe("lifecycle", () => {
     expect(renders).toBe(3);
   });
 
-  test("prefers an injected playing clip over its own mirror", () => {
+  test("prefers an injected playing clip over the engine", () => {
     const b = clip("b");
     engine.clipList = [clip("a"), b];
     mount({ playingClip: () => b }).openPanel();

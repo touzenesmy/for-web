@@ -344,6 +344,7 @@ export interface SoundboardEngineDeps {
 export interface SoundboardEngine {
   play(clip: SoundboardClip): void;
   stop(): void;
+  playingClip(): SoundboardClip | null;
   preview(clip: SoundboardClip): void;
   previewStop(): void;
   previewState(): SoundboardPreview | null;
@@ -1962,6 +1963,7 @@ export function createSoundboardEngine(
   return {
     play,
     stop: teardownPlaying,
+    playingClip: () => playing?.clip ?? null,
     preview: previewPlay,
     previewStop,
     previewState: () => preview,
