@@ -130,6 +130,9 @@ const CSS = [
   "#stoat-soundboard-panel .sb-add input[type=file]{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;margin:0;padding:0;border:0;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}",
 ].join("");
 
+/** The rule that tells the panel half of the style element from the settings half */
+const PANEL_MARKER = "#stoat-soundboard-panel{";
+
 /** Swallow a rejected promise: the engine already reports through its status */
 function swallow(p: unknown): void {
   if (p instanceof Promise) void p.catch(() => undefined);
@@ -182,12 +185,22 @@ export function createSoundboardPanel(
     swallow(fn ? fn(file) : engine.upload(file));
   }
 
+  /**
+   * The settings slice builds the settings card before the panel ever opens, so the
+   * element may already exist holding only the settings rules: append the panel ones
+   * unless their marker is there.
+   */
   function ensureStyle(): void {
-    if (document.getElementById(STYLE_ID)) return;
-    const el = document.createElement("style");
-    el.id = STYLE_ID;
-    el.textContent = CSS;
-    document.head.appendChild(el);
+    const el = document.getElementById(STYLE_ID);
+    if (!el) {
+      const fresh = document.createElement("style");
+      fresh.id = STYLE_ID;
+      fresh.textContent = CSS;
+      document.head.appendChild(fresh);
+      return;
+    }
+    if ((el.textContent ?? "").indexOf(PANEL_MARKER) !== -1) return;
+    el.textContent = (el.textContent ?? "") + CSS;
   }
 
   function buildPanel(): void {
