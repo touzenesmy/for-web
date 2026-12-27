@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { State } from "..";
 
-import { Voice } from "./Voice";
+import { TypeVoice, Voice } from "./Voice";
 
 describe("Voice store: joinOnDoubleClick", () => {
   const store = new Voice({} as State);
@@ -44,5 +44,71 @@ describe("Voice store: push to talk", () => {
     expect(
       store.clean({ pushToTalkReleaseDelay: -5 }).pushToTalkReleaseDelay,
     ).toBe(200);
+  });
+});
+
+describe("Voice store: soundboard volume", () => {
+  const store = new Voice({} as State);
+
+  test("is on by default", () => {
+    expect(store.default().soundboardVolume).toBe(1);
+    expect(store.clean({}).soundboardVolume).toBe(1);
+  });
+
+  test("keeps a stored number", () => {
+    expect(store.clean({ soundboardVolume: 0.5 }).soundboardVolume).toBe(0.5);
+  });
+
+  test("clamps to the 0 to 2 range", () => {
+    expect(store.clean({ soundboardVolume: -1 }).soundboardVolume).toBe(0);
+    expect(store.clean({ soundboardVolume: 3 }).soundboardVolume).toBe(2);
+  });
+
+  test("ignores values that are not numbers", () => {
+    expect(
+      store.clean({ soundboardVolume: "1" as unknown as number })
+        .soundboardVolume,
+    ).toBe(1);
+  });
+});
+
+describe("Voice store: soundboard mute", () => {
+  const store = new Voice({} as State);
+
+  test("is off by default", () => {
+    expect(store.default().soundboardMuted).toBe(false);
+    expect(store.clean({}).soundboardMuted).toBe(false);
+  });
+
+  test("keeps a stored boolean", () => {
+    expect(store.clean({ soundboardMuted: true }).soundboardMuted).toBe(true);
+  });
+
+  test("ignores values that are not booleans", () => {
+    expect(
+      store.clean({ soundboardMuted: "true" as unknown as boolean })
+        .soundboardMuted,
+    ).toBe(false);
+  });
+});
+
+describe("Voice store: soundboard accessors", () => {
+  test("soundboard volume and mute round-trip through the store", () => {
+    const stored: TypeVoice = new Voice({} as State).default();
+    const store = new Voice({
+      get: () => stored,
+      set: (...args: unknown[]) => {
+        const [path, value] = args.slice(2) as [keyof TypeVoice, unknown];
+        stored[path] = value as never;
+      },
+    } as unknown as State);
+
+    store.soundboardVolume = 0.5;
+    expect(store.soundboardVolume).toBe(0.5);
+    expect(stored.soundboardVolume).toBe(0.5);
+
+    store.soundboardMuted = true;
+    expect(store.soundboardMuted).toBe(true);
+    expect(stored.soundboardMuted).toBe(true);
   });
 });

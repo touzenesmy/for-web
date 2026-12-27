@@ -14,6 +14,12 @@ import "./interface/channels/voiceOnly";
  */
 import "./lib/stoatGuards";
 import "./lib/stoatStats";
+/**
+ * Evaluated on import: builds the engine, the panel and the settings slice and
+ * installs `window.__stoatSoundboard`, so the call-bar button and the settings
+ * row exist before the first render.
+ */
+import "./lib/stoatSoundboard";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";
