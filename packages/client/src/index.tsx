@@ -27,6 +27,14 @@ import "./lib/stoatSoundboard";
  * the first voice channel opens.
  */
 import "./lib/stoatNoise";
+/**
+ * Evaluated on import: builds the chain runtime and installs `window.__stoatChain`,
+ * `window.__stoatPlayback`, `window.__stoatGate`, `window.__stoatGateStatus`,
+ * `window.__stoatChainStatus` and `window.__stoatGateMeter`, so the limiter, the
+ * gate and the Settings preview meter are on `window` before the first voice
+ * channel opens.
+ */
+import "./lib/stoatNoiseChain";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";
