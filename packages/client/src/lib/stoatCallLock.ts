@@ -143,11 +143,12 @@ export function createStoatCallLock(deps?: StoatCallLockDeps): StoatCallLock {
     pending = entry;
     const options: StoatLockOptions = { mode: "exclusive" };
     if (entry.controller) options.signal = entry.controller.signal;
-    const request = locks.request;
-    if (!request) return;
+    if (!locks.request) return;
     let result: unknown;
     try {
-      result = request(CALL_LOCK_NAME, options, (lock) => {
+      // `request()` is a host method, so it keeps its receiver: a detached copy loses
+      // `this`, and a real manager answers an illegal invocation instead of the lock.
+      result = locks.request(CALL_LOCK_NAME, options, (lock) => {
         if (pending === entry) pending = null;
         if (lock && lock.clientId) clientId = lock.clientId;
         if (entry.stale || !desired) return Promise.resolve();

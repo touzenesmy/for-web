@@ -34,6 +34,38 @@ interface Harness {
 /** The grant the fake manager hands back */
 const GRANT: StoatLockGrant = { name: LOCK_NAME, clientId: "tab-a" };
 
+/**
+ * A manager whose methods insist on their receiver, the way a browser's do: a browser
+ * brand-checks `this`, so `request` or `query` reached through a detached reference
+ * throws an illegal invocation instead of answering.
+ */
+class StrictLocksManager implements StoatLocksManager {
+  requests: { name: string; options: StoatLockOptions }[] = [];
+  holds: unknown[] = [];
+  snapshot: StoatLockSnapshot = { held: [] };
+
+  request(
+    name: string,
+    options: StoatLockOptions,
+    callback: (lock: StoatLockGrant) => unknown,
+  ): unknown {
+    if (!(this instanceof StrictLocksManager)) {
+      throw new TypeError("Illegal invocation");
+    }
+    this.requests.push({ name, options });
+    const hold = callback({ name, clientId: "tab-a" });
+    this.holds.push(hold);
+    return hold;
+  }
+
+  query(): Promise<StoatLockSnapshot> {
+    if (!(this instanceof StrictLocksManager)) {
+      throw new TypeError("Illegal invocation");
+    }
+    return Promise.resolve(this.snapshot);
+  }
+}
+
 const createHarness = (
   parts: {
     inCall?: boolean;
@@ -193,6 +225,28 @@ describe("the acquisition", () => {
     });
 
     expect(() => h.lock.sync()).not.toThrow();
+  });
+
+  test("a manager that insists on its receiver is asked on itself", () => {
+    const manager = new StrictLocksManager();
+    const h = createHarness({ inCall: true, manager });
+
+    h.lock.sync();
+
+    expect(manager.requests).toHaveLength(1);
+    expect(manager.requests[0]?.name).toBe(LOCK_NAME);
+    expect(manager.requests[0]?.options.mode).toBe("exclusive");
+    expect(manager.holds[0] instanceof Promise).toBe(true);
+  });
+
+  test("the lock a receiver-strict manager took is held", () => {
+    const manager = new StrictLocksManager();
+    const h = createHarness({ inCall: true, manager });
+
+    h.lock.sync();
+    h.lock.sync();
+
+    expect(manager.requests).toHaveLength(1);
   });
 });
 
@@ -361,6 +415,23 @@ describe("heldByAnotherTab()", () => {
         },
       },
     });
+
+    expect(await h.lock.heldByAnotherTab()).toBe(false);
+  });
+
+  test("a query that insists on its receiver is asked on itself", async () => {
+    const manager = new StrictLocksManager();
+    manager.snapshot = { held: [{ name: LOCK_NAME, clientId: "tab-b" }] };
+    const h = createHarness({ inCall: true, manager });
+
+    expect(await h.lock.heldByAnotherTab()).toBe(true);
+  });
+
+  test("the grant a receiver-strict manager handed back is the one we match", async () => {
+    const manager = new StrictLocksManager();
+    manager.snapshot = { held: [{ name: LOCK_NAME, clientId: "tab-a" }] };
+    const h = createHarness({ inCall: true, manager });
+    h.lock.sync();
 
     expect(await h.lock.heldByAnotherTab()).toBe(false);
   });
