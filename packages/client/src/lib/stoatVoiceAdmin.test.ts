@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * The foundation installer over injected globals, an injected document, timers,
- * href and stamp: the thirteen globals it publishes and the module handles it
+ * href and stamp: the twenty-nine globals it publishes and the module handles it
  * hands back, the guard that leaves a first installer alone, the boot entry and
  * the build stamp landing after it, the 4 s boot upload, what `dispose()` unwinds,
  * and the import-time self-install `index.tsx` relies on.
@@ -36,7 +36,7 @@ interface PostedPayload {
   entries: StoatTraceEntry[];
 }
 
-/** The thirteen globals the installer publishes */
+/** The twenty-nine globals the installer publishes */
 const PUBLISHED = [
   "__stoatTrace",
   "__stoatTraceUpload",
@@ -51,6 +51,22 @@ const PUBLISHED = [
   "__stoatSound",
   "__stoatJoinSound",
   "__stoatWatch",
+  "__stoatAfkChannel",
+  "__stoatAfkWatch",
+  "__stoatAfkTarget",
+  "__stoatServerMuted",
+  "__stoatServerMutedByServer",
+  "__stoatServerDeafened",
+  "__stoatServerDeafenedByServer",
+  "__stoatIsServerMuted",
+  "__stoatIsServerDeafened",
+  "__stoatServerMuteRefresh",
+  "__stoatServerDeafenRefresh",
+  "__stoatServerFlagSync",
+  "__stoatServerFlag",
+  "__stoatSelfFlag",
+  "__stoatServerId",
+  "__stoatSelfId",
 ] as const;
 
 /** A key/value store that remembers what it was given */
@@ -126,7 +142,7 @@ afterEach(() => {
 });
 
 describe("the installer", () => {
-  test("install() publishes the thirteen globals and hands the modules back", () => {
+  test("install() publishes the twenty-nine globals and hands the modules back", () => {
     const { globals, installer } = createHarness();
 
     expect(installer.install()).toBe(true);
@@ -138,7 +154,12 @@ describe("the installer", () => {
     expect(installer.pill()).not.toBeNull();
     expect(installer.gate()).not.toBeNull();
     expect(installer.watch()).not.toBeNull();
+    expect(installer.afk()).not.toBeNull();
+    expect(installer.flags()).not.toBeNull();
+    expect(installer.republish()).not.toBeNull();
     expect(installer.admin()).not.toBeNull();
+    expect(installer.afk()?.watch).toBe(globals.__stoatAfkWatch);
+    expect(installer.flags()?.isServerMuted).toBe(globals.__stoatIsServerMuted);
   });
 
   test("a second installer leaves the first one alone", () => {
@@ -238,14 +259,49 @@ describe("the installer", () => {
     expect(globals.__stoatSound).toBeUndefined();
     expect(globals.__stoatJoinSound).toBeUndefined();
     expect(globals.__stoatWatch).toBeUndefined();
+    expect(globals.__stoatAfkChannel).toBeUndefined();
+    expect(globals.__stoatAfkWatch).toBeUndefined();
+    expect(globals.__stoatAfkTarget).toBeUndefined();
+    expect(globals.__stoatServerMuted).toBeUndefined();
+    expect(globals.__stoatServerMutedByServer).toBeUndefined();
+    expect(globals.__stoatServerDeafened).toBeUndefined();
+    expect(globals.__stoatServerDeafenedByServer).toBeUndefined();
+    expect(globals.__stoatIsServerMuted).toBeUndefined();
+    expect(globals.__stoatIsServerDeafened).toBeUndefined();
+    expect(globals.__stoatServerMuteRefresh).toBeUndefined();
+    expect(globals.__stoatServerDeafenRefresh).toBeUndefined();
+    expect(globals.__stoatServerFlagSync).toBeUndefined();
+    expect(globals.__stoatServerFlag).toBeUndefined();
+    expect(globals.__stoatSelfFlag).toBeUndefined();
+    expect(globals.__stoatServerId).toBeUndefined();
+    expect(globals.__stoatSelfId).toBeUndefined();
     expect(installer.trace()).toBeNull();
     expect(installer.pill()).toBeNull();
     expect(installer.gate()).toBeNull();
     expect(installer.watch()).toBeNull();
+    expect(installer.afk()).toBeNull();
+    expect(installer.flags()).toBeNull();
+    expect(installer.republish()).toBeNull();
     expect(installer.admin()).toBeNull();
 
     advance(4000);
     expect(posted).toHaveLength(0);
+  });
+
+  test("__stoatAfkChannel is unwound against the channel the module holds now", async () => {
+    const { globals, build } = createHarness();
+    const installer = build({
+      afk: { call: () => Promise.resolve({ channel: "afk" }) },
+    });
+    installer.install();
+    const afk = installer.afk();
+
+    await afk?.watch();
+    expect(globals.__stoatAfkChannel).toBe("afk");
+
+    installer.dispose();
+
+    expect(globals.__stoatAfkChannel).toBeUndefined();
   });
 
   test("a global someone else published survives the disposal", () => {

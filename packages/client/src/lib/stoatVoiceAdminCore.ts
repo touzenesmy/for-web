@@ -2,8 +2,10 @@
  * The voice-admin core and its dialog, ported from the patch-web
  * `patch-voiceadmin.js` bundle patch: the four admin endpoints
  * `window.__voiceAdmin` posts to the voice-admin service (`/state`, `/kick`,
- * `/move`, `/server-deafen`), the `X-Session-Token` read off `localStorage.auth`,
- * the channel and user names the roster resolves through `window.__stoatState`,
+ * `/move`, `/server-deafen`), the shared `GET` the AFK watcher and the two
+ * server-flag mirrors read through, the `X-Session-Token` read off
+ * `localStorage.auth`, the channel and user names the roster resolves through
+ * `window.__stoatState`,
  * and the dialog the roster rows open — backdrop, card, list and error footer —
  * styled with the app's own design tokens so it follows the theme.
  *
@@ -11,6 +13,11 @@
  *   - the patch reached for `window`, `localStorage`, `fetch` and `document`
  *     directly; every read is an injected dep (`globals()`, `local`, `fetch`,
  *     `document`) with the browser default, so a test can inject plain objects
+ *   - the patch's bundle-level `call(path)` was one arrow function the whole
+ *     section shared; `stoatVoiceAdminCall()` builds it once per caller, with the
+ *     same `X-Session-Token`, the same `no session` throw and the same `error` /
+ *     status fallback, and `createStoatVoiceAdminCore()` keeps its own for the
+ *     four endpoints
  *   - the patch's `token()` returned `JSON.parse(localStorage.auth).session.token`
  *     and returned `null` on a parse failure; this reads it through the shared
  *     `stoatVoiceAdminSessionToken()` and `call()` throws `no session` when there
@@ -224,6 +231,40 @@ export function createStoatVoiceAdminCore(
       ),
     chanName,
     userName,
+  };
+}
+
+/** The GET the AFK watcher and the two mirrors read through */
+export type StoatVoiceAdminCall = (path: string) => Promise<unknown>;
+
+/** Everything the shared GET reads from the outside world */
+export interface StoatVoiceAdminCallDeps {
+  /** `localStorage`, where the session token lives */
+  local?: StoatVoiceAdminStorage;
+  /** The fetch to post through; the real one by default */
+  fetch?: StoatVoiceAdminFetch;
+}
+
+/** Build the shared GET over the outside world */
+export function stoatVoiceAdminCall(
+  deps?: StoatVoiceAdminCallDeps,
+): StoatVoiceAdminCall {
+  const local = deps?.local ?? emptyLocal();
+  const fetchAdmin = deps?.fetch ?? defaultFetch;
+
+  return async (path: string) => {
+    const t = stoatVoiceAdminSessionToken(local);
+    if (!t) throw new Error("no session");
+    const res = await fetchAdmin(BASE + path, {
+      method: "GET",
+      headers: { "X-Session-Token": t, "Content-Type": "application/json" },
+      body: undefined,
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(textOf(payload, "error") ?? String(res.status));
+    }
+    return res.json();
   };
 }
 

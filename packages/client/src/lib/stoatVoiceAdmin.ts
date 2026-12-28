@@ -6,8 +6,17 @@
  * admin core (`__voiceAdmin`), the reconnect pill's hide
  * (`__stoatRejoinPillHide`), the sound gate's five globals
  * (`__stoatMicBusy`, `__stoatMicMark`, `__stoatCanPublish`, `__stoatSound`,
- * `__stoatJoinSound`) and the watch controller (`__stoatWatch`), then booting the
- * ring with a `boot` entry and one upload.
+ * `__stoatJoinSound`), the watch controller (`__stoatWatch`), the AFK watcher's
+ * three (`__stoatAfkChannel`, `__stoatAfkWatch`, `__stoatAfkTarget`), the server
+ * mute and deafen mirrors with the icons and predicates they carry
+ * (`__stoatServerMuted`, `__stoatServerMutedByServer`, `__stoatServerDeafened`,
+ * `__stoatServerDeafenedByServer`, `__stoatIsServerMuted`,
+ * `__stoatIsServerDeafened`, `__stoatServerMuteRefresh`,
+ * `__stoatServerDeafenRefresh`, `__stoatServerFlagSync`, `__stoatServerFlag`,
+ * `__stoatSelfFlag`, `__stoatServerId`, `__stoatSelfId`), then booting the ring
+ * with a `boot` entry and one upload. The republish watcher publishes nothing:
+ * it reads `__stoatCanPublish`, `__stoatRtc` and `__stoatTrace` and asks
+ * `syncMicrophone()`, all of which the earlier modules already published.
  * This is the same wiring as a factory: one mount is one instance of each module,
  * `install()` publishes them and `dispose()` unwinds exactly that instance.
  *
@@ -23,12 +32,28 @@
  *     and hands each module its own deps so a test can inject plain objects
  *   - the boot upload's 4 s timer is remembered, so `dispose()` clears it
  *   - `dispose()` deletes each published global only when it still holds the
- *     function this installer published, so a foreign one is left alone
+ *     function this installer published, so a foreign one is left alone.
+ *     `__stoatAfkChannel` is the one that is a value rather than a function, and
+ *     the AFK module rewrites it on every successful `GET /afk`, so it is
+ *     compared against the channel the module holds now and not against the one
+ *     it published
  */
 
 import { collectBuildStamp } from "./diagnostics";
+import type { StoatAfk, StoatAfkDeps } from "./stoatAfk";
+import { createStoatAfk } from "./stoatAfk";
 import type { StoatRejoinPill, StoatRejoinPillDeps } from "./stoatRejoinPill";
 import { createStoatRejoinPill } from "./stoatRejoinPill";
+import type {
+  StoatServerFlags,
+  StoatServerFlagsDeps,
+} from "./stoatServerFlags";
+import { createStoatServerFlags } from "./stoatServerFlags";
+import type {
+  StoatServerRepublish,
+  StoatServerRepublishDeps,
+} from "./stoatServerRepublish";
+import { createStoatServerRepublish } from "./stoatServerRepublish";
 import type { StoatSoundGate, StoatSoundGateDeps } from "./stoatSoundGate";
 import { createStoatSoundGate } from "./stoatSoundGate";
 import type {
@@ -78,6 +103,12 @@ export interface StoatVoiceAdminDeps {
   gate?: StoatSoundGateDeps;
   /** The deps of the watch controller */
   watch?: StoatWatchDeps;
+  /** The deps of the AFK watcher */
+  afk?: StoatAfkDeps;
+  /** The deps of the server mute and deafen mirrors */
+  flags?: StoatServerFlagsDeps;
+  /** The deps of the server-unmute republish watcher */
+  republish?: StoatServerRepublishDeps;
   /** The build stamp; `collectBuildStamp()` by default */
   stamp?: () => Promise<string>;
   /** `location.href`, for the boot entry */
@@ -93,6 +124,9 @@ export interface StoatVoiceAdminInstaller {
   pill(): StoatRejoinPill | null;
   gate(): StoatSoundGate | null;
   watch(): StoatWatch | null;
+  afk(): StoatAfk | null;
+  flags(): StoatServerFlags | null;
+  republish(): StoatServerRepublish | null;
   admin(): StoatVoiceAdminCore | null;
   /** Unwind: every module, the boot upload, then the published globals */
   dispose(): void;
@@ -122,6 +156,9 @@ export function createStoatVoiceAdminInstaller(
   let pillRef: StoatRejoinPill | null = null;
   let gateRef: StoatSoundGate | null = null;
   let watchRef: StoatWatch | null = null;
+  let afkRef: StoatAfk | null = null;
+  let flagsRef: StoatServerFlags | null = null;
+  let republishRef: StoatServerRepublish | null = null;
   let bootTimer: StoatVoiceAdminTimerHandle | null = null;
   let buildStamp: string | null = null;
 
@@ -152,12 +189,27 @@ export function createStoatVoiceAdminInstaller(
       timers,
       ...deps?.watch,
     });
+    const afk = createStoatAfk({ globals, timers, ...deps?.afk });
+    const flags = createStoatServerFlags({
+      globals,
+      document: doc,
+      timers,
+      ...deps?.flags,
+    });
+    const republish = createStoatServerRepublish({
+      globals,
+      timers,
+      ...deps?.republish,
+    });
     traceRef = trace;
     coreRef = core;
     dialogRef = dialog;
     pillRef = pill;
     gateRef = gate;
     watchRef = watch;
+    afkRef = afk;
+    flagsRef = flags;
+    republishRef = republish;
 
     const g = globals();
     g.__stoatTrace = trace.push;
@@ -173,6 +225,22 @@ export function createStoatVoiceAdminInstaller(
     g.__stoatSound = gate.sound;
     g.__stoatJoinSound = gate.joinSound;
     g.__stoatWatch = watch.view;
+    g.__stoatAfkChannel = afk.channel;
+    g.__stoatAfkWatch = afk.watch;
+    g.__stoatAfkTarget = afk.target;
+    g.__stoatServerMuted = flags.muted;
+    g.__stoatServerMutedByServer = flags.mutedByServer;
+    g.__stoatServerDeafened = flags.deafened;
+    g.__stoatServerDeafenedByServer = flags.deafenedByServer;
+    g.__stoatIsServerMuted = flags.isServerMuted;
+    g.__stoatIsServerDeafened = flags.isServerDeafened;
+    g.__stoatServerMuteRefresh = flags.refreshMute;
+    g.__stoatServerDeafenRefresh = flags.refreshDeafen;
+    g.__stoatServerFlagSync = flags.syncIcons;
+    g.__stoatServerFlag = flags.serverFlag;
+    g.__stoatSelfFlag = flags.selfFlag;
+    g.__stoatServerId = flags.serverId;
+    g.__stoatSelfId = flags.selfId;
 
     trace.hydrate();
     trace.push("boot", { build: buildStamp, href: href() });
@@ -198,6 +266,12 @@ export function createStoatVoiceAdminInstaller(
     gateRef = null;
     const watch = watchRef;
     watchRef = null;
+    const afk = afkRef;
+    afkRef = null;
+    const flags = flagsRef;
+    flagsRef = null;
+    const republish = republishRef;
+    republishRef = null;
     const boot = bootTimer;
     bootTimer = null;
     if (boot !== null) timers.clearTimeout(boot);
@@ -206,6 +280,9 @@ export function createStoatVoiceAdminInstaller(
     pill?.dispose();
     gate?.dispose();
     watch?.dispose();
+    afk?.dispose();
+    flags?.dispose();
+    republish?.dispose();
 
     const g = globals();
     if (trace) {
@@ -228,6 +305,34 @@ export function createStoatVoiceAdminInstaller(
       if (g.__stoatJoinSound === gate.joinSound) delete g.__stoatJoinSound;
     }
     if (watch && g.__stoatWatch === watch.view) delete g.__stoatWatch;
+    if (afk) {
+      if (g.__stoatAfkChannel === afk.channel) delete g.__stoatAfkChannel;
+      if (g.__stoatAfkWatch === afk.watch) delete g.__stoatAfkWatch;
+      if (g.__stoatAfkTarget === afk.target) delete g.__stoatAfkTarget;
+    }
+    if (flags) {
+      if (g.__stoatServerMuted === flags.muted) delete g.__stoatServerMuted;
+      if (g.__stoatServerMutedByServer === flags.mutedByServer)
+        delete g.__stoatServerMutedByServer;
+      if (g.__stoatServerDeafened === flags.deafened)
+        delete g.__stoatServerDeafened;
+      if (g.__stoatServerDeafenedByServer === flags.deafenedByServer)
+        delete g.__stoatServerDeafenedByServer;
+      if (g.__stoatIsServerMuted === flags.isServerMuted)
+        delete g.__stoatIsServerMuted;
+      if (g.__stoatIsServerDeafened === flags.isServerDeafened)
+        delete g.__stoatIsServerDeafened;
+      if (g.__stoatServerMuteRefresh === flags.refreshMute)
+        delete g.__stoatServerMuteRefresh;
+      if (g.__stoatServerDeafenRefresh === flags.refreshDeafen)
+        delete g.__stoatServerDeafenRefresh;
+      if (g.__stoatServerFlagSync === flags.syncIcons)
+        delete g.__stoatServerFlagSync;
+      if (g.__stoatServerFlag === flags.serverFlag) delete g.__stoatServerFlag;
+      if (g.__stoatSelfFlag === flags.selfFlag) delete g.__stoatSelfFlag;
+      if (g.__stoatServerId === flags.serverId) delete g.__stoatServerId;
+      if (g.__stoatSelfId === flags.selfId) delete g.__stoatSelfId;
+    }
   }
 
   return {
@@ -236,6 +341,9 @@ export function createStoatVoiceAdminInstaller(
     pill: () => pillRef,
     gate: () => gateRef,
     watch: () => watchRef,
+    afk: () => afkRef,
+    flags: () => flagsRef,
+    republish: () => republishRef,
     admin: () => coreRef,
     dispose,
   };

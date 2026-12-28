@@ -1,21 +1,24 @@
 /**
  * @vitest-environment jsdom
  *
- * The admin core and its dialog against injected globals, local storage, fetch
- * and document: the session token read, the four endpoints' methods and bodies,
- * the error a non-ok status throws, the two roster name lookups and the fallbacks
- * behind them, and the dialog's backdrop, its stylesheet, the three ways it closes
- * and the error card.
+ * The admin core, its dialog and the shared GET against injected globals, local
+ * storage, fetch and document: the session token read, the four endpoints' methods
+ * and bodies, the error a non-ok status throws, the two roster name lookups and the
+ * fallbacks behind them, the dialog's backdrop, its stylesheet, the three ways it
+ * closes and the error card, and the GET the AFK watcher and the two mirrors read
+ * through.
  */
 
 import { afterEach, describe, expect, test } from "vitest";
 import type {
+  StoatVoiceAdminCall,
   StoatVoiceAdminRequestInit,
   StoatVoiceAdminResponse,
 } from "./stoatVoiceAdminCore";
 import {
   createStoatVoiceAdminCore,
   createStoatVoiceAdminDialog,
+  stoatVoiceAdminCall,
 } from "./stoatVoiceAdminCore";
 import type {
   StoatVoiceAdminGlobals,
@@ -55,6 +58,13 @@ const response = (
   json: () => Promise.resolve(over.json),
 });
 
+/** The response whose body does not parse */
+const brokenResponse = (status: number): StoatVoiceAdminResponse => ({
+  ok: false,
+  status,
+  json: () => Promise.reject(new Error("bad json")),
+});
+
 /** Everything a test can assert against */
 interface Harness {
   globals: StoatVoiceAdminGlobals;
@@ -88,6 +98,37 @@ const createHarness = (
   });
 
   return { globals, posted, core };
+};
+
+/** Everything a shared-GET test can assert against */
+interface CallHarness {
+  posted: Posted[];
+  call: StoatVoiceAdminCall;
+}
+
+/** The shared GET over injected doubles */
+const createCaller = (
+  parts: {
+    local?: StoatVoiceAdminStorage;
+    fetch?: (
+      url: string,
+      init: StoatVoiceAdminRequestInit,
+    ) => Promise<StoatVoiceAdminResponse>;
+  } = {},
+): CallHarness => {
+  const posted: Posted[] = [];
+
+  const call = stoatVoiceAdminCall({
+    local: parts.local ?? auth("tok"),
+    fetch:
+      parts.fetch ??
+      ((url, init) => {
+        posted.push({ url, init });
+        return Promise.resolve(response());
+      }),
+  });
+
+  return { posted, call };
 };
 
 /** The client the roster resolves through `window.__stoatState` */
@@ -222,6 +263,80 @@ describe("the endpoints", () => {
     });
 
     await expect(core.state()).rejects.toThrow("503");
+  });
+});
+
+describe("the shared GET", () => {
+  test("it is a GET to the path with no body", async () => {
+    const { posted, call } = createCaller();
+
+    await call("/afk");
+
+    expect(posted[0].url).toBe("/voice-admin/afk");
+    expect(posted[0].init.method).toBe("GET");
+    expect(posted[0].init.body).toBeUndefined();
+  });
+
+  test("it posts the session token and a json content type", async () => {
+    const { posted, call } = createCaller();
+
+    await call("/server-mute");
+
+    expect(posted[0].init.headers["X-Session-Token"]).toBe("tok");
+    expect(posted[0].init.headers["Content-Type"]).toBe("application/json");
+  });
+
+  test("no session throws instead of posting", async () => {
+    const { posted, call } = createCaller({ local: store() });
+
+    await expect(call("/afk")).rejects.toThrow("no session");
+    expect(posted).toHaveLength(0);
+  });
+
+  test("an unparseable auth counts as no session", async () => {
+    const { posted, call } = createCaller({ local: store("not json") });
+
+    await expect(call("/afk")).rejects.toThrow("no session");
+    expect(posted).toHaveLength(0);
+  });
+
+  test("a non-ok status throws the payload's error", async () => {
+    const { call } = createCaller({
+      fetch: () =>
+        Promise.resolve(response({ status: 403, json: { error: "denied" } })),
+    });
+
+    await expect(call("/afk")).rejects.toThrow("denied");
+  });
+
+  test("a non-ok status with no error falls back to the status", async () => {
+    const { call } = createCaller({
+      fetch: () => Promise.resolve(response({ status: 503 })),
+    });
+
+    await expect(call("/afk")).rejects.toThrow("503");
+  });
+
+  test("a non-ok status whose body does not parse falls back to the status", async () => {
+    const { call } = createCaller({
+      fetch: () => Promise.resolve(brokenResponse(503)),
+    });
+
+    await expect(call("/afk")).rejects.toThrow("503");
+  });
+
+  test("it resolves the response body", async () => {
+    const { call } = createCaller({
+      fetch: () =>
+        Promise.resolve(
+          response({ json: { muted: ["u1"], servers: { s1: ["u1"] } } }),
+        ),
+    });
+
+    await expect(call("/server-mute")).resolves.toEqual({
+      muted: ["u1"],
+      servers: { s1: ["u1"] },
+    });
   });
 });
 

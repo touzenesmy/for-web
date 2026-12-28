@@ -1,13 +1,14 @@
 /**
  * The shared window view for the voice-admin port, sliced out of the patch-web
  * `patch-voiceadmin.js` bundle patch: the globals the trace ring, the admin
- * core, the reconnect pill, the sound gate and the watch controller read and
- * write, plus the three self-exposures `components/rtc/state.tsx` and
- * `src/lib/events/v1.ts` publish — `window.__stoatRtc` and `window.__stoatVoice`
- * (the `Voice` controller) and `window.__stoatState` (the `Client`) — and the
- * bookkeeping the controller's own connect and disconnect paths keep: the room
- * owner stamp, the join blip one-shot, the disconnect ring and the cross-slice
- * callbacks.
+ * core, the reconnect pill, the sound gate, the watch controller, the AFK
+ * watcher, the server mute and deafen mirrors with the icons they paint and the
+ * server-unmute republish watcher read and write, plus the three self-exposures
+ * `components/rtc/state.tsx` and `src/lib/events/v1.ts` publish —
+ * `window.__stoatRtc` and `window.__stoatVoice` (the `Voice` controller) and
+ * `window.__stoatState` (the `Client`) — and the bookkeeping the controller's own
+ * connect and disconnect paths keep: the room owner stamp, the join blip
+ * one-shot, the disconnect ring and the cross-slice callbacks.
  *
  * The event-dispatch deltas in `src/lib/events/v1.ts` read and write the move
  * dedupe (`__stoatMoveTo`), the follow-along callback (`__stoatMoved`) and the
@@ -69,6 +70,12 @@ export interface StoatRtcView {
   layout?: () => unknown;
   room?: () => StoatRoomView | null | undefined;
   disconnect?: () => void;
+  /** The controller's `havePermission("Speak")` getter, which the republish watcher
+   * reads before it asks for a microphone it may not have the permission for */
+  speakingPermission?: unknown;
+  /** `transmitting()`: the microphone the user's own preference says is on, and the
+   * permission says may go out */
+  transmitting?: () => unknown;
   /** `window.__stoatRtc.connect(channel, auth)`: connect to a channel. The
    * controller is the only implementation, so both parameters mirror its own
    * `connect` */
@@ -78,12 +85,56 @@ export interface StoatRtcView {
   ) => unknown;
 }
 
+/** `window.__stoatRtc`, as the server-unmute republish watcher reads it: the
+ * controller keeps `syncMicrophone()` private, and a private member does not
+ * satisfy the public one a view would declare, so the watcher reads the
+ * controller through this view while the write in `components/rtc/state.tsx`
+ * keeps satisfying `StoatRtcView` */
+export type StoatRtcRepublishView = StoatRtcView & {
+  syncMicrophone?: () => unknown;
+};
+
 /** `window.__stoatState`: the `Client`. The two readers only need one string
  * out of a `Channel` or a `User`, so the values stay `unknown` and the readers
  * narrow at runtime */
 export interface StoatStateView {
-  channels?: { get?: (cid: string) => unknown };
+  channels?: {
+    get?: (cid: string) => unknown;
+    /** the whole roster, which the server-flag icon renderer walks to find one
+     * user's voice state without knowing which channel they are in */
+    toList?: () => unknown[];
+  };
   users?: { get?: (uid: string) => unknown };
+}
+
+/** A channel, as the server-flag icon renderer reads it: the server the channel
+ * belongs to under any of its three spellings, and the voice roster whose
+ * participants carry the publishing and receiving state. `serverId` is a
+ * non-enumerable getter on the real `Channel`, so all three are read as
+ * `unknown` and narrowed at runtime */
+export interface StoatFlagChannelView {
+  serverId?: unknown;
+  server_id?: unknown;
+  server?: unknown;
+  voiceParticipants?: Map<string, StoatVoiceParticipantView> | null;
+}
+
+/** A voice participant, as `sbVoiceStateOf()` reads it */
+export interface StoatVoiceParticipantView {
+  isPublishing?: () => unknown;
+  isReceiving?: () => unknown;
+}
+
+/** `window.__stoatServerFlag(userId, kind)` / `__stoatSelfFlag(kind)`: which of
+ * the two server-imposed states a flag is asked for */
+export type StoatServerFlagKind = "mute" | "deafen";
+
+/** `GET /voice-admin/afk`: the AFK config the watcher caches for 30 s. `mute` is
+ * `false` when the channel only detects AFK and lets publishing through, which is
+ * what decides which of the two notices the client raises */
+export interface StoatAfkConfig {
+  channel?: string | null;
+  mute?: unknown;
 }
 
 /** `window.__stoatSidebarFlags(userId)`: the camera and screenshare flags the
@@ -391,11 +442,38 @@ export interface StoatVoiceAdminGlobals {
   __stoatSidebarFlags?: ((userId: string) => StoatSidebarFlags) | null;
   /** `window.__stoatSelfId()`: the identity of the local participant, so the
    * deafened icon can tell the local user's own state apart */
-  __stoatSelfId?: (() => string | undefined) | null;
+  __stoatSelfId?: (() => string | null) | null;
   /** `window.__stoatWatch`: watch-on-demand, as the Stop watching entry reads it */
   __stoatWatch?: StoatWatchView | null;
   /** `window.__stoatAfkTarget(userId)`: whether one user is held in AFK */
   __stoatAfkTarget?: ((userId: string) => boolean) | null;
+  /** `window.__stoatAfkChannel`: the AFK channel the last successful `GET /afk`
+   * reported, which is what the "Allow speech in AFK" menu gate reads */
+  __stoatAfkChannel?: string | null;
+  /** `window.__stoatAfkWatch()`: one AFK pass, the 2 s watcher's own body */
+  __stoatAfkWatch?: (() => unknown) | null;
+  /** `window.__stoatServerMuted` / `__stoatServerMutedByServer`: the mirror of
+   * `GET /server-mute`, the union of the server-muted ids and the per-server
+   * map the predicates fall back to */
+  __stoatServerMuted?: Set<string> | null;
+  __stoatServerMutedByServer?: Map<string, Set<string>> | null;
+  /** `window.__stoatServerDeafened` / `__stoatServerDeafenedByServer`: the same
+   * mirror of `GET /server-deafen` */
+  __stoatServerDeafened?: Set<string> | null;
+  __stoatServerDeafenedByServer?: Map<string, Set<string>> | null;
+  /** `window.__stoatServerFlag(userId, kind)`: the server-imposed flag straight
+   * off the mirrors, never off the reactive store, which can lag a write */
+  __stoatServerFlag?:
+    | ((userId: string, kind: StoatServerFlagKind) => boolean)
+    | null;
+  /** `window.__stoatSelfFlag(kind)`: `__stoatServerFlag(__stoatSelfId(), kind)` */
+  __stoatSelfFlag?: ((kind: StoatServerFlagKind) => boolean) | null;
+  /** `window.__stoatServerId()`: the server the current channel belongs to, or
+   * the one the route says, or null */
+  __stoatServerId?: (() => string | null) | null;
+  /** `window.__stoatToast(text, ms)`: the notice the AFK watcher raises when it
+   * sees the local user join the AFK channel */
+  __stoatToast?: ((text: string, ms?: number) => void) | null;
   /** `window.__stoatIconLast`: the last icon value per user, so the deafened
    * icon only traces when it changes */
   __stoatIconLast?: Record<string, boolean> | null;
