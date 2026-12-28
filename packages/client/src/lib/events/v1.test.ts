@@ -1,7 +1,8 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { Client } from "../Client.js";
 import { VoiceParticipant } from "../classes/VoiceParticipant.js";
+import type { StoatVoiceAdminGlobals } from "../stoatVoiceAdminGlobals.js";
 import { type UserVoiceState, handleEvent } from "./v1.js";
 
 type Event = Parameters<typeof handleEvent>[1];
@@ -222,5 +223,38 @@ describe("handleEvent voice state", () => {
     expect(
       channels.get("CH12")!.voiceParticipants.get("user_64")!.isPublishing(),
     ).toBe(false);
+  });
+});
+
+describe("handleEvent publishes the client", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /**
+   * The window the trace and the admin core read the channel and the user off
+   */
+  const windowGlobals = (): StoatVoiceAdminGlobals => {
+    const globals: StoatVoiceAdminGlobals = {};
+    vi.stubGlobal("window", globals);
+    return globals;
+  };
+
+  test("every event hands the client to the window", async () => {
+    const globals = windowGlobals();
+
+    await handleEvent(client, join("CH1", "U1"), setReady);
+
+    expect(globals.__stoatState).toBe(client);
+  });
+
+  test("a disposed client is published before the bail", async () => {
+    const globals = windowGlobals();
+    const disposed = { ...client, disposed: true } as unknown as Client;
+
+    await handleEvent(disposed, join("CH99", "U1"), setReady);
+
+    expect(globals.__stoatState).toBe(disposed);
+    expect(channels.get("CH99")?.voiceParticipants.size ?? 0).toBe(0);
   });
 });

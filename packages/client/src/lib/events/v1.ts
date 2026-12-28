@@ -25,6 +25,7 @@ import { MessageEmbed } from "../classes/MessageEmbed.js";
 import { ServerRole } from "../classes/ServerRole.js";
 import { VoiceParticipant } from "../classes/VoiceParticipant.js";
 import { hydrate } from "../hydration/index.js";
+import { stoatVoiceAdminGlobals } from "../stoatVoiceAdminGlobals.js";
 
 /**
  * Version 1 of the events protocol
@@ -340,6 +341,9 @@ export async function handleEvent(
   event: ServerMessage,
   setReady: Setter<boolean>,
 ): Promise<void> {
+  /** The trace and the admin core resolve a channel or a user off the window */
+  stoatVoiceAdminGlobals().__stoatState = client;
+
   if (client.disposed) return;
 
   if (client.options.debug) {

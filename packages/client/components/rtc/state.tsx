@@ -21,6 +21,7 @@ import {
   SCREEN_SHARE_LOW,
   screenShareQualities,
 } from "@stoat/lib/screenShare";
+import { stoatVoiceAdminGlobals } from "@stoat/lib/stoatVoiceAdminGlobals";
 import {
   AudioPresets,
   LocalTrackPublication,
@@ -142,6 +143,11 @@ export class Voice {
     this.deafen = () => voiceSettings.deafen;
     this.microphone = () => voiceSettings.micOn && !voiceSettings.deafen;
 
+    // The icons, the admin UI and the reconnect pill read the controller back off
+    // the window, so they can see what the voice overlay shows without going
+    // through the component tree.
+    stoatVoiceAdminGlobals().__stoatVoice = this;
+
     const [video, setVideo] = createSignal(false);
     this.video = video;
     this.#setVideo = setVideo;
@@ -176,6 +182,9 @@ export class Voice {
     this.openModal = modals.openModal;
 
     this.screenShareTracks = new Set();
+
+    // The sound gate and the trace read the live room off the window
+    stoatVoiceAdminGlobals().__stoatRtc = this;
 
     // Setup settings listeners
     this.settingsListeners();
@@ -240,7 +249,68 @@ export class Voice {
   }
 
   async connect(channel: Channel, auth?: { url: string; token: string }) {
-    this.disconnect();
+    const globals = stoatVoiceAdminGlobals();
+    const viaLadder = !!globals.__stoatInternalRtc;
+    globals.__stoatRtc = this;
+
+    // A deep-filter chain takes a moment to warm up, and the mic is still hot
+    // while it does, so give it a head start before the room is torn down. The
+    // race keeps a prepare that never resolves from hanging the connect.
+    await (async () => {
+      try {
+        const noise = globals.__stoatNoise;
+        if (this.#settings.noiseSupression === "dfn" && noise?.prepare) {
+          await Promise.race([
+            noise.prepare?.(noise.ctx?.() ?? undefined, true),
+            new Promise<null>((resolve) => {
+              setTimeout(resolve, 1500);
+            }),
+          ]);
+        }
+      } catch {
+        /* a broken noise chain is not worth blocking the connect over */
+      }
+    })();
+
+    // Remember which channels the member left, so a stale `UserVoiceStateUpdate`
+    // for a channel they left seconds ago can be told from a real one, and stamp
+    // when they joined each of them
+    (() => {
+      try {
+        const current = this.channel();
+        const from = current?.id ?? null;
+        const to = channel?.id ?? null;
+        const leftAt = globals.__stoatLeftAt ?? (globals.__stoatLeftAt = {});
+        const now = Date.now();
+        for (const key in leftAt) {
+          if (now - leftAt[key] > 12000) delete leftAt[key];
+        }
+        if (to) delete leftAt[to];
+        if (from && to !== from) leftAt[from] = now;
+        if (to) {
+          const joinedAt = (globals.__stoatJoinedAt ??= {});
+          joinedAt[to] = now;
+        }
+        globals.__stoatTrace?.("connect", { from, to });
+      } catch {
+        /* nothing to record */
+      }
+    })();
+
+    (() => {
+      if (viaLadder) {
+        globals.__stoatInternalRtc = (globals.__stoatInternalRtc ?? 0) + 1;
+      }
+      globals.__stoatSwitching = 1;
+      try {
+        this.disconnect();
+      } finally {
+        globals.__stoatSwitching = 0;
+        if (viaLadder) {
+          globals.__stoatInternalRtc = (globals.__stoatInternalRtc ?? 0) - 1;
+        }
+      }
+    })();
 
     this.device.setWakeLocked();
 

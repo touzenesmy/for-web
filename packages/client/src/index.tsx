@@ -41,6 +41,17 @@ import "./lib/stoatNoiseChain";
  * on the Voice settings page as soon as the page renders.
  */
 import "./lib/stoatNoiseGateCard";
+/**
+ * Evaluated on import: builds the trace ring, the admin core, the dialog, the
+ * reconnect pill and the sound gate, and installs `window.__stoatTrace`,
+ * `window.__stoatTraceUpload`, `window.__stoatVoiceTrace`,
+ * `window.__stoatVoiceTraceDump`, `window.__stoatVoiceTraceClear`,
+ * `window.__voiceAdmin`, `window.__stoatRejoinPillHide`, `window.__stoatMicBusy`,
+ * `window.__stoatMicMark`, `window.__stoatCanPublish`, `window.__stoatSound` and
+ * `window.__stoatJoinSound`, so the ring survives a reload and the blips wait for
+ * a quiet mic before the first voice channel opens.
+ */
+import "./lib/stoatVoiceAdmin";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";

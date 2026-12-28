@@ -1,3 +1,4 @@
+import type { StoatVoiceAdminGlobals } from "@stoat/lib/stoatVoiceAdminGlobals";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -546,5 +547,148 @@ describe("Voice: push to mute", () => {
     const voice = createVoice({ inputMode: "push_to_talk" });
     voice.setPushToMute(true);
     expect(voice.pushToMuteActive()).toBe(false);
+  });
+});
+
+describe("Voice: the voice-admin exposures", () => {
+  beforeEach(() => {
+    FakeRoom.instances = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response())),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  /**
+   * The window the ported modules read, stubbed in for the test that needs it
+   */
+  const windowGlobals = (): StoatVoiceAdminGlobals => {
+    const globals: StoatVoiceAdminGlobals = {};
+    vi.stubGlobal("window", globals);
+    return globals;
+  };
+
+  /**
+   * Join a call, finish the room, and let the connect settle
+   */
+  const joinAndSettle = async (
+    voice: VoiceState,
+    target: TestChannel,
+  ): Promise<void> => {
+    const joining = join(voice, target);
+    target.finishJoin();
+    await settle();
+    FakeRoom.instances.forEach((room) => room.completeConnect());
+    await joining;
+  };
+
+  test("the controller publishes itself on the window", () => {
+    const globals = windowGlobals();
+
+    const voice = createVoice();
+
+    expect(globals.__stoatVoice).toBe(voice);
+    expect(globals.__stoatRtc).toBe(voice);
+  });
+
+  test("a connect stamps the channels it left and joined, and traces the move", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice();
+    const a = channel("a");
+    const b = channel("b");
+
+    await joinAndSettle(voice, a);
+
+    const pushed: { kind: string; data?: Record<string, unknown> }[] = [];
+    globals.__stoatTrace = (kind, data) => {
+      pushed.push({ kind, data });
+    };
+
+    await joinAndSettle(voice, b);
+
+    expect(pushed).toEqual([{ kind: "connect", data: { from: "a", to: "b" } }]);
+    expect(Object.keys(globals.__stoatLeftAt ?? {})).toEqual(["a"]);
+    expect(Object.keys(globals.__stoatJoinedAt ?? {})).toEqual(["a", "b"]);
+    expect(globals.__stoatSwitching).toBe(0);
+  });
+
+  test("a connect through the internal ladder counts the switch", async () => {
+    const globals = windowGlobals();
+    globals.__stoatInternalRtc = 1;
+    const voice = createVoice();
+    const switching: (number | undefined)[] = [];
+    voice.disconnect = () => {
+      switching.push(globals.__stoatSwitching);
+    };
+
+    await joinAndSettle(voice, channel("b"));
+
+    expect(switching).toEqual([1]);
+    expect(globals.__stoatSwitching).toBe(0);
+    expect(globals.__stoatInternalRtc).toBe(1);
+  });
+
+  test("a connect without the ladder leaves the counter alone", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice();
+    const switching: (number | undefined)[] = [];
+    voice.disconnect = () => {
+      switching.push(globals.__stoatSwitching);
+    };
+
+    await joinAndSettle(voice, channel("b"));
+
+    expect(switching).toEqual([1]);
+    expect(globals.__stoatInternalRtc).toBeUndefined();
+  });
+
+  test("a deep-filter chain is prepared before the room is torn down", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice({ noiseSupression: "dfn" });
+    const ctx = { sampleRate: 48000 };
+    const log: string[] = [];
+    let prepared: [unknown, boolean] | undefined;
+    globals.__stoatNoise = {
+      ctx: () => ctx,
+      prepare: (context, want) => {
+        prepared = [context, want];
+        log.push("prepare");
+        return Promise.resolve(null);
+      },
+    };
+    voice.disconnect = () => {
+      log.push("disconnect");
+    };
+
+    await joinAndSettle(voice, channel("b"));
+
+    expect(log).toEqual(["prepare", "disconnect"]);
+    expect(prepared).toEqual([ctx, true]);
+  });
+
+  test("a prepare that never resolves is released by the race", async () => {
+    const globals = windowGlobals();
+    vi.useFakeTimers();
+    const voice = createVoice({ noiseSupression: "dfn" });
+    globals.__stoatNoise = {
+      prepare: () => new Promise<null>(() => {}),
+    };
+
+    const b = channel("b");
+    const joining = join(voice, b);
+    await vi.advanceTimersByTimeAsync(1500);
+
+    b.finishJoin();
+    // under the fake timers the join and the room each need a drain to be seen
+    await vi.advanceTimersByTimeAsync(0);
+    FakeRoom.instances.forEach((room) => room.completeConnect());
+    await joining;
+
+    expect(Object.keys(globals.__stoatJoinedAt ?? {})).toEqual(["b"]);
   });
 });

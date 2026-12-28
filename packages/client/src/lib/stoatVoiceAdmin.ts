@@ -1,0 +1,236 @@
+/**
+ * The voice-admin foundation installer, ported from the tail of the patch-web
+ * `patch-voiceadmin.js` bundle patch's UI section: the patch ran in one pass over
+ * one page, publishing the trace readers (`__stoatTrace`, `__stoatTraceUpload`,
+ * `__stoatVoiceTrace`, `__stoatVoiceTraceDump`, `__stoatVoiceTraceClear`), the
+ * admin core (`__voiceAdmin`), the reconnect pill's hide
+ * (`__stoatRejoinPillHide`) and the sound gate's five globals
+ * (`__stoatMicBusy`, `__stoatMicMark`, `__stoatCanPublish`, `__stoatSound`,
+ * `__stoatJoinSound`), then booting the ring with a `boot` entry and one upload.
+ * This is the same wiring as a factory: one mount is one instance of each module,
+ * `install()` publishes them and `dispose()` unwinds exactly that instance.
+ *
+ * Deviations from the patch:
+ *   - the patch guarded on `window.__voiceAdminUI` and ran once; `install()`
+ *     guards on `window.__stoatTrace` instead, so a second installer leaves the
+ *     first one's modules and published globals alone
+ *   - the patch inlined `BUILD`, the sha256 over the injected bundles computed at
+ *     deploy time, into every snapshot and the boot entry; this resolves it once
+ *     through `collectBuildStamp()` at install and carries `null` until it lands
+ *   - the patch reached for `window`, `document` and `setTimeout` directly; the
+ *     installer routes all three through `globals()`, `document` and `timers()`,
+ *     and hands each module its own deps so a test can inject plain objects
+ *   - the boot upload's 4 s timer is remembered, so `dispose()` clears it
+ *   - `dispose()` deletes each published global only when it still holds the
+ *     function this installer published, so a foreign one is left alone
+ */
+
+import { collectBuildStamp } from "./diagnostics";
+import type { StoatRejoinPill, StoatRejoinPillDeps } from "./stoatRejoinPill";
+import { createStoatRejoinPill } from "./stoatRejoinPill";
+import type { StoatSoundGate, StoatSoundGateDeps } from "./stoatSoundGate";
+import { createStoatSoundGate } from "./stoatSoundGate";
+import type {
+  StoatVoiceAdminCore,
+  StoatVoiceAdminCoreDeps,
+  StoatVoiceAdminDialog,
+  StoatVoiceAdminDialogDeps,
+} from "./stoatVoiceAdminCore";
+import {
+  createStoatVoiceAdminCore,
+  createStoatVoiceAdminDialog,
+} from "./stoatVoiceAdminCore";
+import type {
+  StoatVoiceAdminGlobals,
+  StoatVoiceAdminTimerHandle,
+  StoatVoiceAdminTimers,
+} from "./stoatVoiceAdminGlobals";
+import {
+  stoatVoiceAdminGlobals,
+  stoatVoiceAdminTimers,
+} from "./stoatVoiceAdminGlobals";
+import type { StoatVoiceTrace, StoatVoiceTraceDeps } from "./stoatVoiceTrace";
+import { createStoatVoiceTrace } from "./stoatVoiceTrace";
+
+/** How long after boot the ring is uploaded, ms */
+const BOOT_UPLOAD_MS = 4000;
+
+/** Everything a test can hand the installer */
+export interface StoatVoiceAdminDeps {
+  /** The globals to read and write; `window` by default */
+  globals?: () => StoatVoiceAdminGlobals;
+  /** The document to build the pill and dialog in; `document` by default */
+  document?: Document | null;
+  /** The timers to arm; the real ones by default */
+  timers?: StoatVoiceAdminTimers;
+  /** The deps of the trace module */
+  trace?: StoatVoiceTraceDeps;
+  /** The deps of the admin core */
+  core?: StoatVoiceAdminCoreDeps;
+  /** The deps of the dialog */
+  dialog?: StoatVoiceAdminDialogDeps;
+  /** The deps of the reconnect pill */
+  pill?: StoatRejoinPillDeps;
+  /** The deps of the sound gate */
+  gate?: StoatSoundGateDeps;
+  /** The build stamp; `collectBuildStamp()` by default */
+  stamp?: () => Promise<string>;
+  /** `location.href`, for the boot entry */
+  href?: () => string;
+}
+
+/** The handle the installer returns */
+export interface StoatVoiceAdminInstaller {
+  /** Build and publish unless the ring is already published */
+  install(): boolean;
+  /** Whatever this installer published, or the module it published */
+  trace(): StoatVoiceTrace | null;
+  pill(): StoatRejoinPill | null;
+  gate(): StoatSoundGate | null;
+  admin(): StoatVoiceAdminCore | null;
+  /** Unwind: every module, the boot upload, then the published globals */
+  dispose(): void;
+}
+
+/** The document, null off the browser */
+const defaultDocument = (): Document | null =>
+  typeof document === "undefined" ? null : document;
+
+/** The href the boot entry carries */
+const defaultHref = (): string =>
+  typeof location === "undefined" ? "" : location.href;
+
+/** Build, publish and boot the voice-admin foundation */
+export function createStoatVoiceAdminInstaller(
+  deps?: StoatVoiceAdminDeps,
+): StoatVoiceAdminInstaller {
+  const globals = deps?.globals ?? stoatVoiceAdminGlobals;
+  const timers = deps?.timers ?? stoatVoiceAdminTimers;
+  const doc = deps?.document === undefined ? defaultDocument() : deps.document;
+  const href = deps?.href ?? defaultHref;
+  const stamp = deps?.stamp ?? collectBuildStamp;
+
+  let traceRef: StoatVoiceTrace | null = null;
+  let coreRef: StoatVoiceAdminCore | null = null;
+  let dialogRef: StoatVoiceAdminDialog | null = null;
+  let pillRef: StoatRejoinPill | null = null;
+  let gateRef: StoatSoundGate | null = null;
+  let bootTimer: StoatVoiceAdminTimerHandle | null = null;
+  let buildStamp: string | null = null;
+
+  function install(): boolean {
+    if (globals().__stoatTrace) return false;
+
+    const trace = createStoatVoiceTrace({
+      globals,
+      timers,
+      build: () => buildStamp,
+      ...deps?.trace,
+    });
+    const core = createStoatVoiceAdminCore({ globals, ...deps?.core });
+    const dialog = createStoatVoiceAdminDialog({
+      document: doc,
+      ...deps?.dialog,
+    });
+    const pill = createStoatRejoinPill({
+      globals,
+      document: doc,
+      timers,
+      ...deps?.pill,
+    });
+    const gate = createStoatSoundGate({ globals, timers, ...deps?.gate });
+    traceRef = trace;
+    coreRef = core;
+    dialogRef = dialog;
+    pillRef = pill;
+    gateRef = gate;
+
+    const g = globals();
+    g.__stoatTrace = trace.push;
+    g.__stoatTraceUpload = trace.upload;
+    g.__stoatVoiceTrace = trace.voiceTrace;
+    g.__stoatVoiceTraceDump = trace.dump;
+    g.__stoatVoiceTraceClear = trace.clear;
+    g.__voiceAdmin = core;
+    g.__stoatRejoinPillHide = pill.hide;
+    g.__stoatMicBusy = gate.micBusy;
+    g.__stoatMicMark = gate.micMark;
+    g.__stoatCanPublish = gate.canPublish;
+    g.__stoatSound = gate.sound;
+    g.__stoatJoinSound = gate.joinSound;
+
+    trace.hydrate();
+    trace.push("boot", { build: buildStamp, href: href() });
+    stamp()
+      .then((value) => {
+        buildStamp = value;
+      })
+      .catch(() => undefined);
+    bootTimer = timers.timeout(() => trace.upload("boot"), BOOT_UPLOAD_MS);
+    return true;
+  }
+
+  function dispose(): void {
+    const trace = traceRef;
+    traceRef = null;
+    const core = coreRef;
+    coreRef = null;
+    const dialog = dialogRef;
+    dialogRef = null;
+    const pill = pillRef;
+    pillRef = null;
+    const gate = gateRef;
+    gateRef = null;
+    const boot = bootTimer;
+    bootTimer = null;
+    if (boot !== null) timers.clearTimeout(boot);
+    trace?.dispose();
+    dialog?.dispose();
+    pill?.dispose();
+    gate?.dispose();
+
+    const g = globals();
+    if (trace) {
+      if (g.__stoatTrace === trace.push) delete g.__stoatTrace;
+      if (g.__stoatTraceUpload === trace.upload) delete g.__stoatTraceUpload;
+      if (g.__stoatVoiceTrace === trace.voiceTrace) delete g.__stoatVoiceTrace;
+      if (g.__stoatVoiceTraceDump === trace.dump)
+        delete g.__stoatVoiceTraceDump;
+      if (g.__stoatVoiceTraceClear === trace.clear)
+        delete g.__stoatVoiceTraceClear;
+    }
+    if (core && g.__voiceAdmin === core) delete g.__voiceAdmin;
+    if (pill && g.__stoatRejoinPillHide === pill.hide)
+      delete g.__stoatRejoinPillHide;
+    if (gate) {
+      if (g.__stoatMicBusy === gate.micBusy) delete g.__stoatMicBusy;
+      if (g.__stoatMicMark === gate.micMark) delete g.__stoatMicMark;
+      if (g.__stoatCanPublish === gate.canPublish) delete g.__stoatCanPublish;
+      if (g.__stoatSound === gate.sound) delete g.__stoatSound;
+      if (g.__stoatJoinSound === gate.joinSound) delete g.__stoatJoinSound;
+    }
+  }
+
+  return {
+    install,
+    trace: () => traceRef,
+    pill: () => pillRef,
+    gate: () => gateRef,
+    admin: () => coreRef,
+    dispose,
+  };
+}
+
+/** Build, publish and boot: the side-effect install `index.tsx` imports */
+export function installStoatVoiceAdmin(
+  deps?: StoatVoiceAdminDeps,
+): StoatVoiceAdminInstaller {
+  const installer = createStoatVoiceAdminInstaller(deps);
+  installer.install();
+  return installer;
+}
+
+// install on import: index.tsx imports this module after the gate card, so the
+// ring, the admin core, the pill and the sound gate exist before the first voice
+// channel opens
+if (typeof window !== "undefined") installStoatVoiceAdmin();

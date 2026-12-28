@@ -1,0 +1,278 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * The foundation installer over injected globals, an injected document, timers,
+ * href and stamp: the twelve globals it publishes and the module handles it hands
+ * back, the guard that leaves a first installer alone, the boot entry and the build
+ * stamp landing after it, the 4 s boot upload, what `dispose()` unwinds, and the
+ * import-time self-install `index.tsx` relies on.
+ */
+
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type {
+  StoatVoiceAdminDeps,
+  StoatVoiceAdminInstaller,
+} from "./stoatVoiceAdmin";
+import { createStoatVoiceAdminInstaller } from "./stoatVoiceAdmin";
+import type {
+  StoatTraceEntry,
+  StoatVoiceAdminGlobals,
+  StoatVoiceAdminStorage,
+} from "./stoatVoiceAdminGlobals";
+import type { StoatTraceRequestInit } from "./stoatVoiceTrace";
+
+/** The posted upload */
+interface Posted {
+  url: string;
+  init: StoatTraceRequestInit;
+}
+
+/** The payload the boot upload posts */
+interface PostedPayload {
+  reason: string;
+  build: string | null;
+  call: { channel: string; deafen: boolean; mic: boolean };
+  entries: StoatTraceEntry[];
+}
+
+/** The twelve globals the installer publishes */
+const PUBLISHED = [
+  "__stoatTrace",
+  "__stoatTraceUpload",
+  "__stoatVoiceTrace",
+  "__stoatVoiceTraceDump",
+  "__stoatVoiceTraceClear",
+  "__voiceAdmin",
+  "__stoatRejoinPillHide",
+  "__stoatMicBusy",
+  "__stoatMicMark",
+  "__stoatCanPublish",
+  "__stoatSound",
+  "__stoatJoinSound",
+] as const;
+
+/** A key/value store that remembers what it was given */
+const store = (): StoatVoiceAdminStorage => {
+  let value: string | null = null;
+  return {
+    getItem: () => value,
+    setItem: (_key, next) => {
+      value = next;
+    },
+    removeItem: () => {
+      value = null;
+    },
+  };
+};
+
+/** Everything a test can assert against */
+interface Harness {
+  globals: StoatVoiceAdminGlobals;
+  posted: Posted[];
+  installer: StoatVoiceAdminInstaller;
+  /** Build another installer over the same globals */
+  build: (overrides?: StoatVoiceAdminDeps) => StoatVoiceAdminInstaller;
+  advance: (ms: number) => void;
+}
+
+/** An installer over injected globals, a null document, fake timers */
+const createHarness = (): Harness => {
+  const globals: StoatVoiceAdminGlobals = {};
+  const posted: Posted[] = [];
+
+  vi.useFakeTimers();
+
+  const build = (
+    overrides: StoatVoiceAdminDeps = {},
+  ): StoatVoiceAdminInstaller =>
+    createStoatVoiceAdminInstaller({
+      globals: () => globals,
+      document: null,
+      timers: {
+        timeout: (fn, ms) => setTimeout(fn, ms),
+        clearTimeout: (handle) => clearTimeout(handle),
+      },
+      href: () => "https://stoat.chat/app",
+      stamp: () => Promise.resolve("stamp"),
+      trace: {
+        session: store(),
+        local: store(),
+        fetch: (url, init) => {
+          posted.push({ url, init });
+          return Promise.resolve({ ok: true });
+        },
+        now: () => 1000,
+      },
+      ...overrides,
+    });
+
+  return {
+    globals,
+    posted,
+    installer: build(),
+    build,
+    advance: (ms: number) => {
+      vi.advanceTimersByTime(ms);
+    },
+  };
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the installer", () => {
+  test("install() publishes the twelve globals and hands the modules back", () => {
+    const { globals, installer } = createHarness();
+
+    expect(installer.install()).toBe(true);
+
+    for (const name of PUBLISHED) {
+      expect(globals[name]).toBeDefined();
+    }
+    expect(installer.trace()?.push).toBe(globals.__stoatTrace);
+    expect(installer.pill()).not.toBeNull();
+    expect(installer.gate()).not.toBeNull();
+    expect(installer.admin()).not.toBeNull();
+  });
+
+  test("a second installer leaves the first one alone", () => {
+    const { globals, build } = createHarness();
+    const first = build();
+    first.install();
+
+    const second = build();
+
+    expect(second.install()).toBe(false);
+    expect(globals.__stoatTrace).toBe(first.trace()?.push);
+    expect(second.trace()).toBeNull();
+  });
+
+  test("the boot entry carries the href and no build stamp yet", async () => {
+    const { globals, installer } = createHarness();
+    installer.install();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(globals.__stoatVT).toEqual([
+      {
+        t: 1000,
+        iso: new Date(1000).toISOString(),
+        kind: "boot",
+        build: null,
+        href: "https://stoat.chat/app",
+      },
+    ]);
+  });
+
+  test("the build stamp lands in the snapshot after it resolves", async () => {
+    const { globals, installer } = createHarness();
+    installer.install();
+
+    expect(globals.__stoatVoiceTrace?.().build).toBeNull();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(globals.__stoatVoiceTrace?.().build).toBe("stamp");
+  });
+
+  test("a stamp that rejects is survived", async () => {
+    const { globals, build } = createHarness();
+    const installer = build({ stamp: () => Promise.reject(new Error("nope")) });
+
+    expect(installer.install()).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(globals.__stoatVoiceTrace?.().build).toBeNull();
+  });
+
+  test("the boot upload posts the ring once the timer fires", () => {
+    const { globals, installer, posted, advance } = createHarness();
+    installer.install();
+    globals.__stoatRtc = { channel: () => ({ id: "ch1" }) };
+
+    advance(3999);
+    expect(posted).toHaveLength(0);
+
+    advance(1);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.url).toBe("/voice-admin/client-trace");
+    expect(posted[0]?.init.method).toBe("POST");
+    expect(posted[0]?.init.headers["Content-Type"]).toBe("application/json");
+    expect(posted[0]?.init.headers["X-Session-Token"]).toBe("");
+
+    const payload = JSON.parse(posted[0]?.init.body ?? "{}") as PostedPayload;
+    expect(payload.reason).toBe("boot");
+    expect(payload.build).toBeNull();
+    expect(payload.call).toEqual({
+      channel: "ch1",
+      deafen: false,
+      mic: false,
+    });
+    expect(payload.entries.map((entry) => entry.kind)).toEqual(["boot"]);
+  });
+
+  test("dispose() unwinds the modules and the globals it published", () => {
+    const { globals, installer, posted, advance } = createHarness();
+    installer.install();
+    globals.__stoatRtc = { channel: () => ({ id: "ch1" }) };
+
+    installer.dispose();
+
+    expect(globals.__stoatTrace).toBeUndefined();
+    expect(globals.__stoatTraceUpload).toBeUndefined();
+    expect(globals.__stoatVoiceTrace).toBeUndefined();
+    expect(globals.__stoatVoiceTraceDump).toBeUndefined();
+    expect(globals.__stoatVoiceTraceClear).toBeUndefined();
+    expect(globals.__voiceAdmin).toBeUndefined();
+    expect(globals.__stoatRejoinPillHide).toBeUndefined();
+    expect(globals.__stoatMicBusy).toBeUndefined();
+    expect(globals.__stoatMicMark).toBeUndefined();
+    expect(globals.__stoatCanPublish).toBeUndefined();
+    expect(globals.__stoatSound).toBeUndefined();
+    expect(globals.__stoatJoinSound).toBeUndefined();
+    expect(installer.trace()).toBeNull();
+    expect(installer.pill()).toBeNull();
+    expect(installer.gate()).toBeNull();
+    expect(installer.admin()).toBeNull();
+
+    advance(4000);
+    expect(posted).toHaveLength(0);
+  });
+
+  test("a global someone else published survives the disposal", () => {
+    const { globals, installer } = createHarness();
+    installer.install();
+    const foreign: (value: boolean) => boolean = () => true;
+    globals.__stoatMicMark = foreign;
+
+    installer.dispose();
+
+    expect(globals.__stoatMicMark).toBe(foreign);
+    expect(globals.__stoatSound).toBeUndefined();
+  });
+});
+
+describe("the import-time install", () => {
+  test("importing the module publishes the globals on window", async () => {
+    const g = window as unknown as StoatVoiceAdminGlobals;
+    vi.useFakeTimers();
+    vi.resetModules();
+    await import("./stoatVoiceAdmin");
+
+    expect(typeof g.__stoatTrace).toBe("function");
+    expect(typeof g.__stoatVoiceTraceDump).toBe("function");
+    expect(g.__voiceAdmin).not.toBeNull();
+    expect(typeof g.__stoatSound).toBe("function");
+  });
+
+  test("a second import on the same window is a no-op", async () => {
+    const g = window as unknown as StoatVoiceAdminGlobals;
+    const first = g.__stoatTrace;
+    vi.resetModules();
+    await import("./stoatVoiceAdmin");
+
+    expect(g.__stoatTrace).toBe(first);
+  });
+});

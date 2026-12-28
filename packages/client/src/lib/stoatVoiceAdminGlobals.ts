@@ -1,0 +1,188 @@
+/**
+ * The shared window view for the voice-admin port, sliced out of the patch-web
+ * `patch-voiceadmin.js` bundle patch: the globals the trace ring, the admin
+ * core, the reconnect pill and the sound gate read and write, plus the three
+ * self-exposures `components/rtc/state.tsx` and `src/lib/events/v1.ts`
+ * publish — `window.__stoatRtc` and `window.__stoatVoice` (the `Voice`
+ * controller) and `window.__stoatState` (the `Client`).
+ *
+ * One module owns the names so every ported module can import the view instead
+ * of each merging its own fields into the `Window` interface the way
+ * `stoatPopout.ts` does.
+ *
+ * Deviations from the patch: the patch reached for `window` directly; each
+ * ported module routes it through an injected `globals()`, which defaults to
+ * `window` through `stoatVoiceAdminGlobals()`, so no `declare global` is needed
+ * and a test can inject a plain object.
+ */
+
+/** A timer handle, whatever the environment types it as */
+export type StoatVoiceAdminTimerHandle = ReturnType<typeof setTimeout>;
+
+/** The timers the ported modules arm */
+export interface StoatVoiceAdminTimers {
+  timeout(fn: () => void, ms: number): StoatVoiceAdminTimerHandle;
+  clearTimeout(handle: StoatVoiceAdminTimerHandle): void;
+}
+
+/** A key/value store: `sessionStorage` holds the trace ring, `localStorage` the auth */
+export interface StoatVoiceAdminStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** Where the auth token is read from */
+export const AUTH_KEY = "auth";
+
+/** The channel the trace and the admin core read (`ch.id || ch._id`) */
+export interface StoatTraceChannel {
+  id?: string;
+  _id?: string;
+}
+
+/** The room the sound gate reads (`room()?.localParticipant`) */
+export interface StoatRoomView {
+  localParticipant?: unknown;
+}
+
+/** `window.__stoatRtc`: the `Voice` controller */
+export interface StoatRtcView {
+  channel?: () => StoatTraceChannel | null | undefined;
+  state?: () => unknown;
+  deafen?: () => unknown;
+  microphone?: () => unknown;
+  layout?: () => unknown;
+  room?: () => StoatRoomView | null | undefined;
+  disconnect?: () => void;
+}
+
+/** `window.__stoatState`: the `Client`. The two readers only need one string
+ * out of a `Channel` or a `User`, so the values stay `unknown` and the readers
+ * narrow at runtime */
+export interface StoatStateView {
+  channels?: { get?: (cid: string) => unknown };
+  users?: { get?: (uid: string) => unknown };
+}
+
+/** `window.__stoatNoise`, as the sound gate reads it */
+export interface StoatNoiseView {
+  pending?(): unknown;
+  isReadyFor?(ctx: unknown): unknown;
+  ctx?(): unknown;
+  prepare?(ctx: unknown, want: boolean): Promise<unknown>;
+}
+
+/** One `window.__stoatVT` entry: `{ t, iso, kind }` plus whatever the caller passed */
+export interface StoatTraceEntry {
+  t: number;
+  iso: string;
+  kind: string;
+  [data: string]: unknown;
+}
+
+/** The call fields the trace snapshot and the upload payload carry */
+export interface StoatTraceCall {
+  channel: string | null;
+  state: unknown;
+  deafen: boolean;
+  mic: boolean;
+  layout?: unknown;
+}
+
+/** `window.__stoatVoiceTrace()`: the snapshot, or `{ error }` when it threw */
+export interface StoatTraceSnapshot {
+  at?: string;
+  build?: string | null;
+  href?: string;
+  ua?: string;
+  call?: StoatTraceCall | null;
+  entries?: StoatTraceEntry[];
+  error?: string;
+}
+
+/** `window.__stoatTrace(kind, data)`: one ring entry */
+export type StoatTracePush = (
+  kind: string,
+  data?: Record<string, unknown>,
+) => void;
+
+/** `window.__stoatTraceUpload(reason)`: upload the ring for inspection */
+export type StoatTraceUpload = (reason: string) => void;
+
+/** `window.__stoatSound` / `window.__stoatJoinSound`: run `fn` once quiet */
+export type StoatSoundRunner = (fn: () => void, budget?: number) => void;
+
+/** `window.__voiceAdmin`: the four admin endpoints */
+export interface StoatVoiceAdminApi {
+  state(): Promise<unknown>;
+  kick(channel: string | null, user: string, seconds: number): Promise<unknown>;
+  move(from: string | null, to: string | null, user: string): Promise<unknown>;
+  deafen(
+    user: string,
+    deafened: boolean,
+    server?: string | null,
+  ): Promise<unknown>;
+}
+
+/** The globals the ported modules read and write, `window` in production */
+export interface StoatVoiceAdminGlobals {
+  __stoatRtc?: StoatRtcView | null;
+  __stoatVoice?: StoatRtcView | null;
+  __stoatState?: StoatStateView | null;
+  __stoatLeftAt?: Record<string, number>;
+  __stoatJoinedAt?: Record<string, number>;
+  __stoatSwitching?: number;
+  __stoatInternalRtc?: number;
+  __stoatVT?: StoatTraceEntry[];
+  __stoatVTPending?: boolean;
+  __stoatTrace?: StoatTracePush | null;
+  __stoatTraceUpload?: StoatTraceUpload | null;
+  __stoatVoiceTrace?: (limit?: number) => StoatTraceSnapshot;
+  __stoatVoiceTraceDump?: (() => string) | null;
+  __stoatVoiceTraceClear?: (() => void) | null;
+  __voiceAdmin?: StoatVoiceAdminApi | null;
+  __stoatRejoinPillHide?: (() => void) | null;
+  __stoatCancelReconnect?: (() => void) | null;
+  __stoatMicBusy?: (() => void) | null;
+  __stoatMicMark?: (value: boolean) => boolean;
+  __stoatCanPublish?: (() => boolean) | null;
+  __stoatSound?: StoatSoundRunner | null;
+  __stoatJoinSound?: StoatSoundRunner | null;
+  __stoatFirstJoinDone?: boolean;
+  __stoatCallGen?: number;
+  __stoatNoise?: StoatNoiseView | null;
+  __stoatNoiseReadyAt?: number;
+  __stoatNoiseWarmAt?: number;
+  __stoatNoiseCtx?: unknown;
+  __stoatVoiceCtx?: unknown;
+  __stoatVoiceSettings?: { noiseSupression?: string } | null;
+}
+
+/** The window view, empty off the browser */
+export const stoatVoiceAdminGlobals = (): StoatVoiceAdminGlobals =>
+  typeof window === "undefined"
+    ? {}
+    : (window as unknown as StoatVoiceAdminGlobals);
+
+/** The timers the ported modules arm by default */
+export const stoatVoiceAdminTimers: StoatVoiceAdminTimers = {
+  timeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle),
+};
+
+/** `JSON.parse(localStorage.auth).session.token`, or null when there is none */
+export const stoatVoiceAdminSessionToken = (
+  local: StoatVoiceAdminStorage,
+): string | null => {
+  try {
+    const raw = local.getItem(AUTH_KEY);
+    if (raw === null) return null;
+    const auth = JSON.parse(raw) as { session?: { token?: unknown } };
+    const token = auth?.session?.token;
+    return typeof token === "string" ? token : null;
+  } catch {
+    /* no auth, or one the parse cannot read */
+  }
+  return null;
+};
