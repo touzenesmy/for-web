@@ -13,7 +13,8 @@
  * `__stoatServerDeafenedByServer`, `__stoatIsServerMuted`,
  * `__stoatIsServerDeafened`, `__stoatServerMuteRefresh`,
  * `__stoatServerDeafenRefresh`, `__stoatServerFlagSync`, `__stoatServerFlag`,
- * `__stoatSelfFlag`, `__stoatServerId`, `__stoatSelfId`), the roster resync
+ * `__stoatSelfFlag`, `__stoatServerId`, `__stoatSelfId`), the sidebar row's camera and
+ * screenshare flags (`__stoatSidebarFlags`), the roster resync
  * (`__stoatRosterResync`), the move notice and the toast (`__stoatMoved`, `__stoatToast`),
  * the activity report and its two debug readers (`__stoatReportActivity`, `__stoatAfk`) and
  * the deafen report (`__stoatReportDeafen`), the cross-tab call lock's release
@@ -116,6 +117,11 @@ import type {
   StoatShareResumeDeps,
 } from "./stoatShareResume";
 import { createStoatShareResume } from "./stoatShareResume";
+import type {
+  StoatSidebarFlagsDeps,
+  StoatSidebarFlagsModule,
+} from "./stoatSidebarFlags";
+import { createStoatSidebarFlags } from "./stoatSidebarFlags";
 import type { StoatSoundGate, StoatSoundGateDeps } from "./stoatSoundGate";
 import { createStoatSoundGate } from "./stoatSoundGate";
 import type { StoatStaleSw, StoatStaleSwDeps } from "./stoatStaleSw";
@@ -178,6 +184,8 @@ export interface StoatVoiceAdminDeps {
   afk?: StoatAfkDeps;
   /** The deps of the server mute and deafen mirrors */
   flags?: StoatServerFlagsDeps;
+  /** The deps of the sidebar row's camera and screenshare flags */
+  sidebarFlags?: StoatSidebarFlagsDeps;
   /** The deps of the server-unmute republish watcher */
   republish?: StoatServerRepublishDeps;
   /** The deps of the RTC state readers */
@@ -223,6 +231,7 @@ export interface StoatVoiceAdminInstaller {
   watch(): StoatWatch | null;
   afk(): StoatAfk | null;
   flags(): StoatServerFlags | null;
+  sidebarFlags(): StoatSidebarFlagsModule | null;
   republish(): StoatServerRepublish | null;
   resync(): StoatRosterResync | null;
   toast(): StoatToast | null;
@@ -267,6 +276,7 @@ export function createStoatVoiceAdminInstaller(
   let watchRef: StoatWatch | null = null;
   let afkRef: StoatAfk | null = null;
   let flagsRef: StoatServerFlags | null = null;
+  let sidebarFlagsRef: StoatSidebarFlagsModule | null = null;
   let republishRef: StoatServerRepublish | null = null;
   let resyncRef: StoatRosterResync | null = null;
   let toastRef: StoatToast | null = null;
@@ -315,6 +325,10 @@ export function createStoatVoiceAdminInstaller(
       document: doc,
       timers,
       ...deps?.flags,
+    });
+    const sidebar = createStoatSidebarFlags({
+      globals,
+      ...deps?.sidebarFlags,
     });
     const republish = createStoatServerRepublish({
       globals,
@@ -403,6 +417,7 @@ export function createStoatVoiceAdminInstaller(
     watchRef = watch;
     afkRef = afk;
     flagsRef = flags;
+    sidebarFlagsRef = sidebar;
     republishRef = republish;
     resyncRef = resync;
     toastRef = toast;
@@ -446,6 +461,7 @@ export function createStoatVoiceAdminInstaller(
     g.__stoatSelfFlag = flags.selfFlag;
     g.__stoatServerId = flags.serverId;
     g.__stoatSelfId = flags.selfId;
+    g.__stoatSidebarFlags = sidebar.flags;
     g.__stoatRosterResync = resync.resync;
     g.__stoatMoved = toast.moved;
     g.__stoatToast = toast.toast;
@@ -490,6 +506,8 @@ export function createStoatVoiceAdminInstaller(
     afkRef = null;
     const flags = flagsRef;
     flagsRef = null;
+    const sidebar = sidebarFlagsRef;
+    sidebarFlagsRef = null;
     const republish = republishRef;
     republishRef = null;
     const resync = resyncRef;
@@ -583,6 +601,8 @@ export function createStoatVoiceAdminInstaller(
       if (g.__stoatServerId === flags.serverId) delete g.__stoatServerId;
       if (g.__stoatSelfId === flags.selfId) delete g.__stoatSelfId;
     }
+    if (sidebar && g.__stoatSidebarFlags === sidebar.flags)
+      delete g.__stoatSidebarFlags;
     if (resync && g.__stoatRosterResync === resync.resync)
       delete g.__stoatRosterResync;
     if (toast) {
@@ -623,6 +643,7 @@ export function createStoatVoiceAdminInstaller(
     watch: () => watchRef,
     afk: () => afkRef,
     flags: () => flagsRef,
+    sidebarFlags: () => sidebarFlagsRef,
     republish: () => republishRef,
     resync: () => resyncRef,
     toast: () => toastRef,

@@ -34,6 +34,11 @@
  * members the share reads (`screenshare()`, `toggleScreenshare()` and
  * `getEnabledScreenShareQualities()`).
  *
+ * The sidebar row's camera and screenshare flags read `__stoatSidebarFlags`, which the
+ * installer publishes from `stoatSidebarFlags.ts`: the roster participant's two
+ * accessors, then the live room's publication as the fallback, through the two views it
+ * declares — `StoatSidebarParticipantView` and `StoatSidebarPublicationView`.
+ *
  * One module owns the names so every ported module can import the view instead
  * of each merging its own fields into the `Window` interface the way
  * `stoatPopout.ts` does.
@@ -175,10 +180,14 @@ export interface StoatFlagChannelView {
   voiceParticipants?: Map<string, StoatVoiceParticipantView> | null;
 }
 
-/** A voice participant, as `sbVoiceStateOf()` reads it */
+/** A voice participant, as `sbVoiceStateOf()` and the sidebar flags read it: the
+ * publishing and receiving state, plus the two accessors the sidebar row asks for the
+ * camera and screenshare icons */
 export interface StoatVoiceParticipantView {
   isPublishing?: () => unknown;
   isReceiving?: () => unknown;
+  isCamera?: () => unknown;
+  isScreensharing?: () => unknown;
 }
 
 /** `window.__stoatServerFlag(userId, kind)` / `__stoatSelfFlag(kind)`: which of
@@ -207,6 +216,23 @@ export interface StoatAfkLastRecord {
 export interface StoatSidebarFlags {
   camera: boolean;
   screenshare: boolean;
+}
+
+/** A participant, as the sidebar flags read it: the identity the row matches on, and
+ * the publication getter the live room's fallback asks. `StoatWatchParticipantView`
+ * carries the identity the watch matches on but not the getter, so the sidebar reads
+ * every view through this one */
+export interface StoatSidebarParticipantView {
+  identity: string;
+  getTrackPublication?: (source: string) => unknown;
+}
+
+/** A track publication, as the sidebar flags read it: whether it is muted, and the
+ * track or `trackSid` that says a track is out */
+export interface StoatSidebarPublicationView {
+  isMuted?: unknown;
+  track?: unknown;
+  trackSid?: unknown;
 }
 
 /** `window.__stoatVoice`, as far as the watch controller reads it: the six
