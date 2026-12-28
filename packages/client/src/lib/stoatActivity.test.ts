@@ -4,7 +4,8 @@
  * The activity sampler against injected globals, document, window, timers, store, fetch,
  * clock, call state and observer: the 20 s trailing window and the rank it carries, the four
  * listeners, the watch-idle sampler's observer path and its viewport fallback, the platform
- * idle tick, the room binding, the deafen report and its retry, and what `dispose()` unwinds.
+ * idle tick, the room binding, the deafen report and its retry, the orphan re-report pair, and
+ * what `dispose()` unwinds.
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -168,6 +169,37 @@ interface Listener {
   handler: (event: Event) => void;
   options: unknown;
 }
+
+/** A document that records the listeners it carries */
+interface DocDouble {
+  view: Document;
+  listeners: Listener[];
+  removed: Listener[];
+}
+
+/** A document with the `visibilitychange` listener recorded */
+const docDouble = (): DocDouble => {
+  const listeners: Listener[] = [];
+  const removed: Listener[] = [];
+  const view = {
+    visibilityState: "visible",
+    addEventListener: (
+      type: string,
+      handler: (event: Event) => void,
+      options?: unknown,
+    ) => {
+      listeners.push({ type, handler, options });
+    },
+    removeEventListener: (
+      type: string,
+      handler: (event: Event) => void,
+      options?: unknown,
+    ) => {
+      removed.push({ type, handler, options });
+    },
+  };
+  return { view: view as unknown as Document, listeners, removed };
+};
 
 /** One observer the sampler built */
 interface Observer {
@@ -1060,8 +1092,136 @@ describe("the deafen report", () => {
   });
 });
 
+describe("the orphan re-report", () => {
+  test("the tick re-reports while in a call", async () => {
+    const { rtc, traces } = createHarness();
+    rtc.deafen = () => false;
+    rtc.transmitting = () => true;
+
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(traces.filter(([kind]) => kind === "report:send")).toEqual([
+      [
+        "report:send",
+        { channel: "ch1", receiving: true, publishing: true, retries: 0 },
+      ],
+    ]);
+  });
+
+  test("the tick posts nothing without a channel", async () => {
+    const { posts } = createHarness({ rtc: {} });
+
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(posts).toEqual([]);
+  });
+
+  test("the tick posts nothing without a controller", async () => {
+    const { globals, posts } = createHarness();
+    delete globals.__stoatRtc;
+
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(posts).toEqual([]);
+  });
+
+  test("the visibilitychange listener goes on the document", () => {
+    const doc = docDouble();
+    createHarness({ document: doc.view });
+
+    expect(doc.listeners.map((listener) => listener.type)).toEqual([
+      "visibilitychange",
+    ]);
+    expect(doc.listeners[0]?.options).toBeUndefined();
+  });
+
+  test("a null document carries no listener", () => {
+    const doc = docDouble();
+    const { activity } = createHarness({ document: null });
+
+    activity.dispose();
+
+    expect(doc.listeners).toEqual([]);
+    expect(doc.removed).toEqual([]);
+  });
+
+  test("coming back to a visible tab re-reports with retries", async () => {
+    const doc = docDouble();
+    const { rtc, posts, traces } = createHarness({ document: doc.view });
+    rtc.deafen = () => false;
+    rtc.transmitting = () => true;
+
+    doc.listeners[0]?.handler(new Event("visibilitychange"));
+
+    expect(traces.filter(([kind]) => kind === "report:send")).toEqual([
+      [
+        "report:send",
+        { channel: "ch1", receiving: true, publishing: true, retries: 2 },
+      ],
+    ]);
+    expect(bodies(posts)).toEqual([
+      { channel: "ch1", receiving: true, publishing: true },
+    ]);
+  });
+
+  test("a hidden tab re-reports nothing", async () => {
+    const doc = docDouble();
+    Object.defineProperty(doc.view, "visibilityState", {
+      value: "hidden",
+      configurable: true,
+    });
+    const { posts } = createHarness({ document: doc.view });
+
+    doc.listeners[0]?.handler(new Event("visibilitychange"));
+
+    expect(posts).toEqual([]);
+  });
+
+  test("a visible tab without a channel re-reports nothing", async () => {
+    const doc = docDouble();
+    const { posts } = createHarness({
+      document: doc.view,
+      rtc: {},
+    });
+
+    doc.listeners[0]?.handler(new Event("visibilitychange"));
+
+    expect(posts).toEqual([]);
+  });
+
+  test("a visible tab without a controller re-reports nothing", async () => {
+    const doc = docDouble();
+    const { globals, posts } = createHarness({ document: doc.view });
+    delete globals.__stoatRtc;
+
+    doc.listeners[0]?.handler(new Event("visibilitychange"));
+
+    expect(posts).toEqual([]);
+  });
+
+  test("a 404 retry from a visible tab keeps its own count", async () => {
+    const doc = docDouble();
+    const { rtc, posts } = createHarness({
+      document: doc.view,
+      status: 404,
+    });
+    rtc.deafen = () => false;
+    rtc.transmitting = () => true;
+
+    doc.listeners[0]?.handler(new Event("visibilitychange"));
+    await settle();
+    expect(posts).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(posts).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(posts).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(posts).toHaveLength(3);
+  });
+});
+
 describe("dispose()", () => {
-  test("the four intervals stop", async () => {
+  test("the flush interval stops", async () => {
     const live = createHarness();
     live.clock.at = 20000;
     live.activity.report("input");
@@ -1092,5 +1252,30 @@ describe("dispose()", () => {
     activity.dispose();
     await vi.advanceTimersByTimeAsync(5000);
     expect(posts).toHaveLength(1);
+  });
+
+  test("the re-report interval stops", async () => {
+    const { rtc, posts, activity } = createHarness();
+    rtc.deafen = () => false;
+    rtc.transmitting = () => true;
+
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(posts).toHaveLength(1);
+
+    activity.dispose();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(posts).toHaveLength(1);
+  });
+
+  test("the visibilitychange listener is removed", () => {
+    const doc = docDouble();
+    const { activity } = createHarness({ document: doc.view });
+
+    activity.dispose();
+
+    expect(doc.removed.map((listener) => listener.type)).toEqual([
+      "visibilitychange",
+    ]);
+    expect(doc.removed[0]?.handler).toBe(doc.listeners[0]?.handler);
   });
 });

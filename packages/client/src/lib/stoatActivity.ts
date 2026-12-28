@@ -16,7 +16,10 @@
  * alone: a share scrolled out of view or hidden behind a collapsed card is not being
  * watched, and a watcher who is still watching is still present, so there is no time limit.
  * `reportDeafen()` is the section's last member: deafen is a client-only state, so the
- * roster is told the live receive and publish state and the service republishes it.
+ * roster is told the live receive and publish state and the service republishes it. Two
+ * members keep that report converged: a 20 s tick re-reports the live state while in a call,
+ * and coming back to a visible tab re-reports it with retries, so a report lost in a
+ * channel-switch or toggle burst does not leave a stale flag until the next manual change.
  *
  * Deviations from the patch:
  *   - the patch reached for `window`, `document`, `localStorage`, `fetch`, `Date.now()` and
@@ -40,8 +43,12 @@
  *     can inject a factory; the viewport-rectangle fallback is the patch's own
  *   - `reportDeafen()` lives here because the patch puts it in the same section, and it is
  *     the only member that reads `__stoatRtc` and `__stoatCanPublish`
- *   - the retry is a tracked timer, so `dispose()` clears it, and the four listeners are
- *     removed on unwind
+ *   - the patch puts the orphan re-report pair — the 20 s tick and the visible-tab listener —
+ *     in the call-lock section next to the marker stamps, so it reaches the report through
+ *     `window.__stoatReportDeafen`; the port lands it here, where `reportDeafen()` already
+ *     lives, and calls it directly
+ *   - the retry is a tracked timer, so `dispose()` clears it, and the four window listeners,
+ *     the `visibilitychange` listener and the fifth interval are removed on unwind
  *   - `StoatReportDeafen`'s parameter is named `kind` on the global and `retries` here; the
  *     port reads it through `retries || 0`, so an undefined retries is the no-retry case the
  *     patch's `(retries || 0) > 0` guard produced
@@ -95,6 +102,12 @@ const ROOM_TICK_MS = 2000;
 
 /** How long after a failed report the retry waits, ms */
 const REPORT_RETRY_MS = 1500;
+
+/** How often the live report is re-sent while in a call, ms */
+const REREPORT_TICK_MS = 20000;
+
+/** How many retries the visible-tab re-report gets; the periodic one gets none */
+const REREPORT_RETRIES = 2;
 
 /** The four events that mean someone is at the machine */
 const ACTIVITY_EVENTS = ["pointermove", "keydown", "wheel", "touchstart"];
@@ -247,7 +260,8 @@ export interface StoatActivityDeps {
   observe?: StoatIntersectionFactory;
 }
 
-/** The activity sampler: the report, the watch tick, the idle tick, the room tick */
+/** The activity sampler: the report, the watch tick, the idle tick, the room tick and the
+ * orphan re-report */
 export interface StoatActivity {
   /** Record that one source just made noise, and flush the window */
   report(kind: StoatActivityKind): void;
@@ -263,9 +277,12 @@ export interface StoatActivity {
   roomTick(): void;
   /** Tell the service the local receive and publish state, retrying on a 404 or 5xx */
   reportDeafen(retries: number): void;
+  /** Re-report the live state while in a call, so a lost report does not leave a stale flag */
+  reReport(): void;
   /** The two debug readers: what the watch tick settled on, and whether a report is pending */
   readonly afk: StoatAfkDebug;
-  /** Unwind: the four intervals, the retry timer and the four listeners */
+  /** Unwind: the five intervals, the retry timer, the four window listeners and the
+   * `visibilitychange` listener */
   dispose(): void;
 }
 
@@ -548,6 +565,38 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
     }
   }
 
+  function reReport(): void {
+    try {
+      if (globals().__stoatRtc?.channel?.()) reportDeafen(0);
+    } catch {
+      /* the controller may not be published yet */
+    }
+  }
+
+  let visibilityAttached = false;
+
+  function onVisibility(): void {
+    try {
+      if (
+        doc?.visibilityState === "visible" &&
+        globals().__stoatRtc?.channel?.()
+      ) {
+        reportDeafen(REREPORT_RETRIES);
+      }
+    } catch {
+      /* a document with no visibility raises nothing */
+    }
+  }
+
+  if (doc) {
+    try {
+      doc.addEventListener("visibilitychange", onVisibility);
+      visibilityAttached = true;
+    } catch {
+      /* a document the listener does not fit */
+    }
+  }
+
   /** The two debug readers the patch published as `window.__stoatAfk` */
   const afk: StoatAfkDebug = {
     watching: () => watchId,
@@ -566,12 +615,16 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
   const roomTimer = timers.interval(() => {
     roomTick();
   }, ROOM_TICK_MS);
+  const reReportTimer = timers.interval(() => {
+    reReport();
+  }, REREPORT_TICK_MS);
 
   function dispose(): void {
     timers.clearInterval(flushTimer);
     timers.clearInterval(watchTimer);
     timers.clearInterval(idleTimer);
     timers.clearInterval(roomTimer);
+    timers.clearInterval(reReportTimer);
     if (retryTimer) timers.clearTimeout(retryTimer);
     retryTimer = null;
     iob = null;
@@ -583,6 +636,14 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
       }
     }
     attached.length = 0;
+    if (visibilityAttached) {
+      try {
+        doc?.removeEventListener("visibilitychange", onVisibility);
+      } catch {
+        /* a document the listener never fit */
+      }
+      visibilityAttached = false;
+    }
   }
 
   return {
@@ -593,6 +654,7 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
     idleTick,
     roomTick,
     reportDeafen,
+    reReport,
     afk,
     dispose,
   };

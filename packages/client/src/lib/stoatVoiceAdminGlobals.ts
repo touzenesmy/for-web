@@ -20,6 +20,13 @@
  * dedupe (`__stoatMoveTo`), the follow-along callback (`__stoatMoved`) and the
  * three server-flag refreshes too.
  *
+ * The call lock and the rejoin ladder add the four the rejoin paths publish —
+ * `__stoatCallLockRelease`, `__stoatStampRejoin`, `__stoatCancelReconnect` and
+ * `__stoatConnectWithRetry` — plus `__stoatConnectRetry`, `__stoatInternalRtc`,
+ * `__stoatAutoReconnect`, `__stoatPageLeaving` and `__stoatRejoinPillHide`, and the
+ * two views they read: the window's `native.update.relaunchInfo()` and the window
+ * itself, which the rejoin paths attach their listeners to.
+ *
  * One module owns the names so every ported module can import the view instead
  * of each merging its own fields into the `Window` interface the way
  * `stoatPopout.ts` does.
@@ -435,9 +442,14 @@ export interface StoatActivityWindowView {
 }
 
 /** `window.native`, the Electron and CEF bridge the idle sampler asks: the idle
- * state the platform reports, which on Wayland comes back `"unknown"` */
+ * state the platform reports, which on Wayland comes back `"unknown"`. `update` is
+ * the updater's own half, which the update-relaunch rejoin asks whether the app just
+ * relaunched to apply an update */
 export interface StoatNativeView {
   systemIdle?: () => unknown;
+  update?: {
+    relaunchInfo?: () => unknown;
+  } | null;
 }
 
 /** The globals the ported modules read and write, `window` in production */
@@ -579,6 +591,21 @@ export const stoatVoiceAdminGlobals = (): StoatVoiceAdminGlobals =>
   typeof window === "undefined"
     ? {}
     : (window as unknown as StoatVoiceAdminGlobals);
+
+/** The window view with nothing on it, off the browser */
+const offWindowView: StoatActivityWindowView = {
+  innerWidth: 0,
+  innerHeight: 0,
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+};
+
+/** `window`, as the geometry and the four listeners read it: the ladder's and the
+ * ghost's rejoin paths attach their listeners there, so both share one view */
+export const stoatVoiceAdminWindow = (): StoatActivityWindowView =>
+  typeof window === "undefined"
+    ? offWindowView
+    : (window as unknown as StoatActivityWindowView);
 
 /** The timers the ported modules arm by default */
 export const stoatVoiceAdminTimers: StoatVoiceAdminTimers = {

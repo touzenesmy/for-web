@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * The foundation installer over injected globals, an injected document, timers,
- * href and stamp: the thirty-five globals it publishes and the module handles it
+ * href and stamp: the thirty-nine globals it publishes and the module handles it
  * hands back, the guard that leaves a first installer alone, the boot entry and
  * the build stamp landing after it, the 4 s boot upload, what `dispose()` unwinds,
  * and the import-time self-install `index.tsx` relies on.
@@ -36,7 +36,7 @@ interface PostedPayload {
   entries: StoatTraceEntry[];
 }
 
-/** The thirty-five globals the installer publishes */
+/** The thirty-nine globals the installer publishes */
 const PUBLISHED = [
   "__stoatTrace",
   "__stoatTraceUpload",
@@ -73,6 +73,10 @@ const PUBLISHED = [
   "__stoatReportActivity",
   "__stoatAfk",
   "__stoatReportDeafen",
+  "__stoatCallLockRelease",
+  "__stoatStampRejoin",
+  "__stoatCancelReconnect",
+  "__stoatConnectWithRetry",
 ] as const;
 
 /** A key/value store that remembers what it was given */
@@ -148,11 +152,12 @@ afterEach(() => {
 });
 
 describe("the installer", () => {
-  test("install() publishes the thirty-five globals and hands the modules back", () => {
+  test("install() publishes the thirty-nine globals and hands the modules back", () => {
     const { globals, installer } = createHarness();
 
     expect(installer.install()).toBe(true);
 
+    expect(PUBLISHED).toHaveLength(39);
     for (const name of PUBLISHED) {
       expect(globals[name]).toBeDefined();
     }
@@ -166,6 +171,10 @@ describe("the installer", () => {
     expect(installer.resync()).not.toBeNull();
     expect(installer.toast()).not.toBeNull();
     expect(installer.activity()).not.toBeNull();
+    expect(installer.markers()).not.toBeNull();
+    expect(installer.callLock()).not.toBeNull();
+    expect(installer.ladder()).not.toBeNull();
+    expect(installer.ghost()).not.toBeNull();
     expect(installer.admin()).not.toBeNull();
     expect(installer.afk()?.watch).toBe(globals.__stoatAfkWatch);
     expect(installer.flags()?.isServerMuted).toBe(globals.__stoatIsServerMuted);
@@ -177,6 +186,10 @@ describe("the installer", () => {
     expect(installer.activity()?.reportDeafen).toBe(
       globals.__stoatReportDeafen,
     );
+    expect(installer.callLock()?.release).toBe(globals.__stoatCallLockRelease);
+    expect(installer.markers()?.stampRejoin).toBe(globals.__stoatStampRejoin);
+    expect(installer.ladder()?.cancel).toBe(globals.__stoatCancelReconnect);
+    expect(installer.ladder()?.withRetry).toBe(globals.__stoatConnectWithRetry);
   });
 
   test("a second installer leaves the first one alone", () => {
@@ -298,6 +311,10 @@ describe("the installer", () => {
     expect(globals.__stoatReportActivity).toBeUndefined();
     expect(globals.__stoatAfk).toBeUndefined();
     expect(globals.__stoatReportDeafen).toBeUndefined();
+    expect(globals.__stoatCallLockRelease).toBeUndefined();
+    expect(globals.__stoatStampRejoin).toBeUndefined();
+    expect(globals.__stoatCancelReconnect).toBeUndefined();
+    expect(globals.__stoatConnectWithRetry).toBeUndefined();
     expect(installer.trace()).toBeNull();
     expect(installer.pill()).toBeNull();
     expect(installer.gate()).toBeNull();
@@ -308,6 +325,10 @@ describe("the installer", () => {
     expect(installer.resync()).toBeNull();
     expect(installer.toast()).toBeNull();
     expect(installer.activity()).toBeNull();
+    expect(installer.markers()).toBeNull();
+    expect(installer.callLock()).toBeNull();
+    expect(installer.ladder()).toBeNull();
+    expect(installer.ghost()).toBeNull();
     expect(installer.admin()).toBeNull();
 
     advance(4000);

@@ -16,8 +16,10 @@
  * `__stoatSelfFlag`, `__stoatServerId`, `__stoatSelfId`), the roster resync
  * (`__stoatRosterResync`), the move notice and the toast (`__stoatMoved`, `__stoatToast`),
  * the activity report and its two debug readers (`__stoatReportActivity`, `__stoatAfk`) and
- * the deafen report (`__stoatReportDeafen`), then booting the ring with a `boot` entry and
- * one upload. The republish watcher publishes nothing:
+ * the deafen report (`__stoatReportDeafen`), the cross-tab call lock's release
+ * (`__stoatCallLockRelease`), the stamp (`__stoatStampRejoin`), the cancel
+ * (`__stoatCancelReconnect`) and the ladder (`__stoatConnectWithRetry`), then booting the ring
+ * with a `boot` entry and one upload. The republish watcher publishes nothing:
  * it reads `__stoatCanPublish`, `__stoatRtc` and `__stoatTrace` and asks
  * `syncMicrophone()`, all of which the earlier modules already published.
  * This is the same wiring as a factory: one mount is one instance of each module,
@@ -43,6 +45,13 @@
  *   - the patch read the call state off its own locals; the installer builds the RTC
  *     state readers once and hands them to the activity sampler as its `inCall()` and
  *     `channelId()`, so `deps.rtcState` injects them
+ *   - the patch built the call lock, the markers, the ladder and the stale self pass inline in
+ *     the one pass, sharing its own locals; the installer builds the four as modules in the
+ *     same order and shares one instance of each: the markers, the lock, the RTC state and the
+ *     pill go into the ladder and the ghost, so a test can inject each of the four through
+ *     `deps.callLock`, `deps.markers`, `deps.ladder` and `deps.ghost`
+ *   - the markers have no `dispose()`: they only read and write stores, so there is nothing to
+ *     unwind, and `dispose()` disposes the other three
  */
 
 import { collectBuildStamp } from "./diagnostics";
@@ -50,6 +59,18 @@ import type { StoatActivity, StoatActivityDeps } from "./stoatActivity";
 import { createStoatActivity } from "./stoatActivity";
 import type { StoatAfk, StoatAfkDeps } from "./stoatAfk";
 import { createStoatAfk } from "./stoatAfk";
+import type { StoatCallLock, StoatCallLockDeps } from "./stoatCallLock";
+import { createStoatCallLock } from "./stoatCallLock";
+import type {
+  StoatRejoinLadder,
+  StoatRejoinLadderDeps,
+} from "./stoatRejoinLadder";
+import { createStoatRejoinLadder } from "./stoatRejoinLadder";
+import type {
+  StoatRejoinMarkers,
+  StoatRejoinMarkersDeps,
+} from "./stoatRejoinMarkers";
+import { createStoatRejoinMarkers } from "./stoatRejoinMarkers";
 import type { StoatRejoinPill, StoatRejoinPillDeps } from "./stoatRejoinPill";
 import { createStoatRejoinPill } from "./stoatRejoinPill";
 import type {
@@ -59,6 +80,8 @@ import type {
 import { createStoatRosterResync } from "./stoatRosterResync";
 import type { StoatRtcStateDeps } from "./stoatRtcState";
 import { createStoatRtcState } from "./stoatRtcState";
+import type { StoatSelfGhost, StoatSelfGhostDeps } from "./stoatSelfGhost";
+import { createStoatSelfGhost } from "./stoatSelfGhost";
 import type {
   StoatServerFlags,
   StoatServerFlagsDeps,
@@ -134,6 +157,14 @@ export interface StoatVoiceAdminDeps {
   toast?: StoatToastDeps;
   /** The deps of the activity sampler */
   activity?: StoatActivityDeps;
+  /** The deps of the cross-tab call lock */
+  callLock?: StoatCallLockDeps;
+  /** The deps of the rejoin markers */
+  markers?: StoatRejoinMarkersDeps;
+  /** The deps of the reconnect ladder */
+  ladder?: StoatRejoinLadderDeps;
+  /** The deps of the stale self pass */
+  ghost?: StoatSelfGhostDeps;
   /** The build stamp; `collectBuildStamp()` by default */
   stamp?: () => Promise<string>;
   /** `location.href`, for the boot entry */
@@ -155,6 +186,10 @@ export interface StoatVoiceAdminInstaller {
   resync(): StoatRosterResync | null;
   toast(): StoatToast | null;
   activity(): StoatActivity | null;
+  markers(): StoatRejoinMarkers | null;
+  callLock(): StoatCallLock | null;
+  ladder(): StoatRejoinLadder | null;
+  ghost(): StoatSelfGhost | null;
   admin(): StoatVoiceAdminCore | null;
   /** Unwind: every module, the boot upload, then the published globals */
   dispose(): void;
@@ -190,6 +225,10 @@ export function createStoatVoiceAdminInstaller(
   let resyncRef: StoatRosterResync | null = null;
   let toastRef: StoatToast | null = null;
   let activityRef: StoatActivity | null = null;
+  let markersRef: StoatRejoinMarkers | null = null;
+  let callLockRef: StoatCallLock | null = null;
+  let ladderRef: StoatRejoinLadder | null = null;
+  let ghostRef: StoatSelfGhost | null = null;
   let bootTimer: StoatVoiceAdminTimerHandle | null = null;
   let buildStamp: string | null = null;
 
@@ -252,6 +291,38 @@ export function createStoatVoiceAdminInstaller(
       channelId: rtc.channelId,
       ...deps?.activity,
     });
+    const markers = createStoatRejoinMarkers({
+      globals,
+      inCall: rtc.inCall,
+      connecting: rtc.connecting,
+      channelId: rtc.channelId,
+      ...deps?.markers,
+    });
+    const callLock = createStoatCallLock({
+      globals,
+      inCall: rtc.inCall,
+      connecting: rtc.connecting,
+      ...deps?.callLock,
+    });
+    const ladder = createStoatRejoinLadder({
+      globals,
+      timers,
+      document: doc,
+      markers,
+      lock: callLock,
+      rtcState: rtc,
+      pill,
+      ...deps?.ladder,
+    });
+    const ghost = createStoatSelfGhost({
+      globals,
+      timers,
+      markers,
+      lock: callLock,
+      rtcState: rtc,
+      pill,
+      ...deps?.ghost,
+    });
     traceRef = trace;
     coreRef = core;
     dialogRef = dialog;
@@ -264,6 +335,10 @@ export function createStoatVoiceAdminInstaller(
     resyncRef = resync;
     toastRef = toast;
     activityRef = activity;
+    markersRef = markers;
+    callLockRef = callLock;
+    ladderRef = ladder;
+    ghostRef = ghost;
 
     const g = globals();
     g.__stoatTrace = trace.push;
@@ -301,6 +376,10 @@ export function createStoatVoiceAdminInstaller(
     g.__stoatReportActivity = activity.report;
     g.__stoatAfk = activity.afk;
     g.__stoatReportDeafen = activity.reportDeafen;
+    g.__stoatCallLockRelease = callLock.release;
+    g.__stoatStampRejoin = markers.stampRejoin;
+    g.__stoatCancelReconnect = ladder.cancel;
+    g.__stoatConnectWithRetry = ladder.withRetry;
 
     trace.hydrate();
     trace.push("boot", { build: buildStamp, href: href() });
@@ -338,6 +417,14 @@ export function createStoatVoiceAdminInstaller(
     toastRef = null;
     const activity = activityRef;
     activityRef = null;
+    const markers = markersRef;
+    markersRef = null;
+    const callLock = callLockRef;
+    callLockRef = null;
+    const ladder = ladderRef;
+    ladderRef = null;
+    const ghost = ghostRef;
+    ghostRef = null;
     const boot = bootTimer;
     bootTimer = null;
     if (boot !== null) timers.clearTimeout(boot);
@@ -352,6 +439,9 @@ export function createStoatVoiceAdminInstaller(
     resync?.dispose();
     toast?.dispose();
     activity?.dispose();
+    callLock?.dispose();
+    ladder?.dispose();
+    ghost?.dispose();
 
     const g = globals();
     if (trace) {
@@ -415,6 +505,14 @@ export function createStoatVoiceAdminInstaller(
       if (g.__stoatReportDeafen === activity.reportDeafen)
         delete g.__stoatReportDeafen;
     }
+    if (callLock && g.__stoatCallLockRelease === callLock.release)
+      delete g.__stoatCallLockRelease;
+    if (markers && g.__stoatStampRejoin === markers.stampRejoin)
+      delete g.__stoatStampRejoin;
+    if (ladder && g.__stoatCancelReconnect === ladder.cancel)
+      delete g.__stoatCancelReconnect;
+    if (ladder && g.__stoatConnectWithRetry === ladder.withRetry)
+      delete g.__stoatConnectWithRetry;
   }
 
   return {
@@ -429,6 +527,10 @@ export function createStoatVoiceAdminInstaller(
     resync: () => resyncRef,
     toast: () => toastRef,
     activity: () => activityRef,
+    markers: () => markersRef,
+    callLock: () => callLockRef,
+    ladder: () => ladderRef,
+    ghost: () => ghostRef,
     admin: () => coreRef,
     dispose,
   };
