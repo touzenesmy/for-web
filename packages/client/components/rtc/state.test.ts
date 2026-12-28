@@ -1,4 +1,7 @@
-import type { StoatVoiceAdminGlobals } from "@stoat/lib/stoatVoiceAdminGlobals";
+import type {
+  StoatVoiceAdminGlobals,
+  StoatVoiceAdminStorage,
+} from "@stoat/lib/stoatVoiceAdminGlobals";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -24,7 +27,7 @@ class FakeRoom {
   remoteParticipants = new Map();
 
   private finishConnect?: () => void;
-  private listeners = new Map<string, () => void>();
+  private listeners = new Map<string, (...args: unknown[]) => void>();
 
   /**
    * Construct a room and remember it for the assertions
@@ -63,11 +66,18 @@ class FakeRoom {
   }
 
   /**
-   * Register a listener, only "connected" is ever called
+   * Register a listener for `emit()` to call back
    */
-  addListener(event: string, listener: () => void) {
+  addListener(event: string, listener: (...args: unknown[]) => void) {
     this.listeners.set(event, listener);
     return this;
+  }
+
+  /**
+   * Tell one of the registered listeners, the way LiveKit would
+   */
+  emit(event: string, ...args: unknown[]) {
+    this.listeners.get(event)?.(...args);
   }
 
   /**
@@ -167,7 +177,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * Voice state with stubbed settings, modals, sounds and device
  */
-const createVoice = (settings: Record<string, unknown> = {}) =>
+const createVoice = (
+  settings: Record<string, unknown> = {},
+  sound: { playSound: (name: string) => void } = { playSound: vi.fn() },
+) =>
   createRoot(
     () =>
       new Voice(
@@ -180,7 +193,7 @@ const createVoice = (settings: Record<string, unknown> = {}) =>
           ...settings,
         } as never,
         { openModal: vi.fn() } as never,
-        { playSound: vi.fn() } as never,
+        sound as never,
         { setWakeLocked: vi.fn(), releaseWakeLock: vi.fn() } as never,
       ),
   );
@@ -220,6 +233,47 @@ const expectOnlyIn = (voice: VoiceState, target: TestChannel) => {
 const join = (voice: VoiceState, target: TestChannel) =>
   voice.connect(target as never);
 
+/**
+ * The window the ported modules read, stubbed in for the tests that need it
+ */
+const windowGlobals = (): StoatVoiceAdminGlobals => {
+  const globals: StoatVoiceAdminGlobals = {};
+  vi.stubGlobal("window", globals);
+  return globals;
+};
+
+/**
+ * Join a call, finish the room, and let the connect settle
+ */
+const joinAndSettle = async (
+  voice: VoiceState,
+  target: TestChannel,
+): Promise<void> => {
+  const joining = join(voice, target);
+  target.finishJoin();
+  await settle();
+  FakeRoom.instances.forEach((room) => room.completeConnect());
+  await joining;
+};
+
+/**
+ * A key/value store in memory, standing in for `sessionStorage` and
+ * `localStorage`, which node has neither of
+ */
+const memoryStorage = () => {
+  const items = new Map<string, string>();
+  const store: StoatVoiceAdminStorage = {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => {
+      items.set(key, value);
+    },
+    removeItem: (key) => {
+      items.delete(key);
+    },
+  };
+  return { store, items };
+};
+
 describe("Voice: switching channels quickly", () => {
   beforeEach(() => {
     FakeRoom.instances = [];
@@ -227,6 +281,9 @@ describe("Voice: switching channels quickly", () => {
       "fetch",
       vi.fn(() => Promise.resolve(new Response())),
     );
+    // the stamp that guards against a stale connect, shared as it is in the
+    // browser
+    windowGlobals();
   });
 
   afterEach(() => {
@@ -564,29 +621,6 @@ describe("Voice: the voice-admin exposures", () => {
     vi.useRealTimers();
   });
 
-  /**
-   * The window the ported modules read, stubbed in for the test that needs it
-   */
-  const windowGlobals = (): StoatVoiceAdminGlobals => {
-    const globals: StoatVoiceAdminGlobals = {};
-    vi.stubGlobal("window", globals);
-    return globals;
-  };
-
-  /**
-   * Join a call, finish the room, and let the connect settle
-   */
-  const joinAndSettle = async (
-    voice: VoiceState,
-    target: TestChannel,
-  ): Promise<void> => {
-    const joining = join(voice, target);
-    target.finishJoin();
-    await settle();
-    FakeRoom.instances.forEach((room) => room.completeConnect());
-    await joining;
-  };
-
   test("the controller publishes itself on the window", () => {
     const globals = windowGlobals();
 
@@ -611,7 +645,10 @@ describe("Voice: the voice-admin exposures", () => {
 
     await joinAndSettle(voice, b);
 
-    expect(pushed).toEqual([{ kind: "connect", data: { from: "a", to: "b" } }]);
+    expect(pushed).toEqual([
+      { kind: "connect", data: { from: "a", to: "b" } },
+      { kind: "connected", data: { channel: "b" } },
+    ]);
     expect(Object.keys(globals.__stoatLeftAt ?? {})).toEqual(["a"]);
     expect(Object.keys(globals.__stoatJoinedAt ?? {})).toEqual(["a", "b"]);
     expect(globals.__stoatSwitching).toBe(0);
@@ -690,5 +727,547 @@ describe("Voice: the voice-admin exposures", () => {
     await joining;
 
     expect(Object.keys(globals.__stoatJoinedAt ?? {})).toEqual(["b"]);
+  });
+});
+
+describe("Voice: the RTC controller", () => {
+  let session = memoryStorage();
+  let local = memoryStorage();
+
+  beforeEach(() => {
+    FakeRoom.instances = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response())),
+    );
+    session = memoryStorage();
+    local = memoryStorage();
+    vi.stubGlobal("sessionStorage", session.store);
+    vi.stubGlobal("localStorage", local.store);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Join a call under the fake timers, which `settle()` cannot wait for: the
+   * join and the room each need a drain before the next one can see them
+   */
+  const joinSettled = async (
+    voice: VoiceState,
+    target: TestChannel,
+  ): Promise<void> => {
+    const joining = join(voice, target);
+    target.finishJoin();
+    await vi.advanceTimersByTimeAsync(0);
+    FakeRoom.instances.forEach((room) => room.completeConnect());
+    await joining;
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  /**
+   * The window's warnings, so a test can read one back without a DOM
+   */
+  const warnLines = () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((...args) => {
+      lines.push(args.join(" "));
+    });
+    return lines;
+  };
+
+  test("a connect stamps the room owner before the effect writes it", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice();
+    const a = channel("a");
+
+    const joining = join(voice, a);
+    a.finishJoin();
+    await settle();
+
+    expect(globals.__stoatRoomOwner).toBe(FakeRoom.instances[0]);
+    expect(FakeRoom.instances[0].connected).toBe(false);
+
+    FakeRoom.instances.forEach((room) => room.completeConnect());
+    await joining;
+  });
+
+  test("the ownership guard reads the stamp when the signal never flushes", async () => {
+    windowGlobals();
+    const voice = createVoice();
+    // the deferred effect that writes the signal into the room never runs
+    voice.room = () => undefined;
+    const a = channel("a");
+
+    await joinAndSettle(voice, a);
+
+    expect(FakeRoom.instances[0].connected).toBe(true);
+  });
+
+  test("the ownership guard drops a room whose stamp was cleared", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice();
+    voice.room = () => undefined;
+    const a = channel("a");
+    a.joinCall = vi.fn(() => {
+      // the stamp dies after the guard has already read it once
+      globals.__stoatRoomOwner = null;
+      return Promise.resolve({ url: "wss://a", token: "a" });
+    });
+
+    await joinAndSettle(voice, a);
+
+    expect(FakeRoom.instances[0].connect).not.toHaveBeenCalled();
+  });
+
+  test("the connected listener stamps the marker, the callbacks and the reports", async () => {
+    vi.useFakeTimers();
+    const globals = windowGlobals();
+    const voice = createVoice();
+    const stamped: string[] = [];
+    const connected: string[] = [];
+    globals.__stoatStampRejoin = (cid) => {
+      stamped.push(cid);
+    };
+    globals.__stoatOnVoiceConnected = (cid) => {
+      connected.push(cid);
+    };
+    const reports: number[] = [];
+    globals.__stoatReportDeafen = (kind) => {
+      reports.push(kind);
+    };
+    const uploads: string[] = [];
+    globals.__stoatTraceUpload = (reason) => {
+      uploads.push(reason);
+    };
+
+    await joinSettled(voice, channel("a"));
+    // the reports and the upload ride timers, and the connect trace waits the
+    // full three seconds
+    await vi.advanceTimersByTimeAsync(3000);
+
+    const marker = JSON.parse(
+      session.items.get("stoat-voice-rejoin") ?? "null",
+    ) as { channel: string; at: number };
+    expect(marker.channel).toBe("a");
+    expect(typeof marker.at).toBe("number");
+    expect(stamped).toEqual(["a"]);
+    expect(connected).toEqual(["a"]);
+    // connect() tears the old room down through disconnect(), which bumps the
+    // counter once, and the connected listener bumps it once more
+    expect(globals.__stoatConnectRetry).toBe(2);
+    expect(reports).toEqual([5, 3]);
+    expect(uploads).toEqual(["connected"]);
+  });
+
+  test("the connected listener resets the blip one-shot and re-arms it", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice();
+    globals.__stoatJoinBlip = 0;
+    globals.__stoatVoiceCtx = "stale";
+    const handle = setTimeout(() => {}, 1000);
+    globals.__stoatJoinBlipT = handle;
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+
+    await joinAndSettle(voice, channel("a"));
+
+    // the head of the listener resets the one-shot, the tail arms it again so a
+    // channel switch does not blip twice
+    expect(globals.__stoatJoinBlip).toBe(1);
+    expect(globals.__stoatVoiceCtx).toBeNull();
+    expect(clear).toHaveBeenCalledWith(handle);
+  });
+
+  test("a ready mic needs no warm-up wait", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+
+    expect(globals.__stoatNoiseReadyAt).toBe(0);
+  });
+
+  test("a mic that isn't ready waits for the noise chain", async () => {
+    const globals = windowGlobals();
+    const voice = createVoice({ micOn: false });
+    const before = Date.now();
+
+    await joinAndSettle(voice, channel("a"));
+
+    expect(globals.__stoatNoiseReadyAt).toBeGreaterThanOrEqual(before);
+  });
+
+  test("the blip waits for the sound gate", async () => {
+    const globals = windowGlobals();
+    const held: (() => void)[] = [];
+    globals.__stoatJoinSound = (fn) => {
+      held.push(fn);
+    };
+    const sounds: string[] = [];
+    const voice = createVoice({}, { playSound: (name) => sounds.push(name) });
+
+    await joinAndSettle(voice, channel("a"));
+
+    expect(held).toHaveLength(1);
+    expect(sounds).toEqual([]);
+    held[0]();
+    expect(sounds).toEqual(["userJoinVoice"]);
+  });
+
+  test("the blip waits on its own when there is no sound gate", async () => {
+    vi.useFakeTimers();
+    windowGlobals();
+    const sounds: string[] = [];
+    const voice = createVoice({}, { playSound: (name) => sounds.push(name) });
+
+    await joinSettled(voice, channel("a"));
+
+    expect(sounds).toEqual([]);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(sounds).toEqual(["userJoinVoice"]);
+  });
+
+  test("the mic switch rides the busy counter and the mark", async () => {
+    const globals = windowGlobals();
+    let busy = 0;
+    globals.__stoatMicBusy = () => {
+      busy++;
+    };
+    globals.__stoatMicMark = (value) => !value;
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+
+    expect(
+      FakeRoom.instances[0].localParticipant.setMicrophoneEnabled,
+    ).toHaveBeenCalledWith(false);
+    expect(busy).toBeGreaterThanOrEqual(2);
+  });
+
+  test("a publish-denied channel forces the mic target off", async () => {
+    const globals = windowGlobals();
+    globals.__stoatCanPublish = () => false;
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+
+    const room = FakeRoom.instances[0];
+    expect(voice.microphone()).toBe(true);
+    expect(room.localParticipant.isMicrophoneEnabled).toBe(false);
+    expect(room.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+  });
+
+  test("a transient disconnect hands the reconnect to the ladder", async () => {
+    const globals = windowGlobals();
+    const retries: [string | null, string][] = [];
+    globals.__stoatConnectWithRetry = (ch, reason) => {
+      retries.push([ch?.id ?? null, reason]);
+    };
+    warnLines();
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    FakeRoom.instances[0].emit("disconnected", 3);
+
+    expect(retries).toEqual([["a", "reconnect"]]);
+    expect(voice.state()).toBe("DISCONNECTED");
+    expect(
+      globals.__stoatDisconnects?.map((entry) => [entry.reason, entry.channel]),
+    ).toEqual([["3", "a"]]);
+  });
+
+  test("a terminal disconnect does not chase a reconnect", async () => {
+    const globals = windowGlobals();
+    const retries: string[] = [];
+    globals.__stoatConnectWithRetry = (_ch, reason) => {
+      retries.push(reason);
+    };
+    const lines = warnLines();
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    FakeRoom.instances[0].emit("disconnected", 1);
+
+    expect(retries).toEqual([]);
+    expect(lines).toContain("stoat-rtc: not reconnecting (CLIENT_INITIATED)");
+  });
+
+  test("a duplicate identity disconnect raises the admin notice", async () => {
+    const globals = windowGlobals();
+    const notices: [string, string][] = [];
+    globals.__voiceAdminUI = {
+      notice: (title, message) => {
+        notices.push([title, message]);
+      },
+    };
+    warnLines();
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    FakeRoom.instances[0].emit("disconnected", 2);
+
+    expect(notices).toEqual([
+      [
+        "Voice disconnected",
+        "Your account joined the call from another session (browser or desktop app), so this one was replaced.",
+      ],
+    ]);
+  });
+
+  test("a disabled auto reconnect keeps the ring entry", async () => {
+    const globals = windowGlobals();
+    const retries: string[] = [];
+    globals.__stoatConnectWithRetry = (_ch, reason) => {
+      retries.push(reason);
+    };
+    globals.__stoatAutoReconnect = false;
+    warnLines();
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    FakeRoom.instances[0].emit("disconnected", 3);
+
+    expect(retries).toEqual([]);
+    expect(globals.__stoatDisconnects).toHaveLength(1);
+  });
+
+  test("a transient disconnect without the ladder reconnects the channel", async () => {
+    windowGlobals();
+    warnLines();
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    const connect = vi.spyOn(voice, "connect");
+    FakeRoom.instances[0].emit("disconnected", 3);
+
+    expect(connect.mock.calls.map(([ch]) => ch.id)).toEqual(["a"]);
+  });
+
+  test("the disconnect ring keeps the last twenty", async () => {
+    const globals = windowGlobals();
+    warnLines();
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    for (let reason = 0; reason < 25; reason++) {
+      FakeRoom.instances[0].emit("disconnected", reason);
+    }
+
+    const ring = globals.__stoatDisconnects ?? [];
+    expect(ring).toHaveLength(20);
+    expect(ring.map((entry) => entry.reason)).toEqual(
+      Array.from({ length: 20 }, (_, i) => String(i + 5)),
+    );
+  });
+
+  test("toggling deafen traces it, reports and blips", async () => {
+    const globals = windowGlobals();
+    const sounds: string[] = [];
+    const voice = createVoice({}, { playSound: (name) => sounds.push(name) });
+    await joinAndSettle(voice, channel("a"));
+    vi.useFakeTimers();
+
+    const held: (() => void)[] = [];
+    globals.__stoatSound = (fn) => {
+      held.push(fn);
+    };
+    const pushed: { kind: string; data?: Record<string, unknown> }[] = [];
+    globals.__stoatTrace = (kind, data) => {
+      pushed.push({ kind, data });
+    };
+    const reports: number[] = [];
+    globals.__stoatReportDeafen = (kind) => {
+      reports.push(kind);
+    };
+    const uploads: string[] = [];
+    globals.__stoatTraceUpload = (reason) => {
+      uploads.push(reason);
+    };
+
+    await voice.toggleDeafen();
+
+    expect(pushed).toEqual([
+      { kind: "toggle:deafen", data: { deafen: true, micOn: true } },
+    ]);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(reports).toEqual([3]);
+    expect(uploads).toEqual(["toggle"]);
+    expect(sounds).toEqual([]);
+    held[0]();
+    expect(sounds).toEqual(["deafen"]);
+  });
+
+  test("toggling mute traces it and blips", async () => {
+    const globals = windowGlobals();
+    const sounds: string[] = [];
+    const voice = createVoice({}, { playSound: (name) => sounds.push(name) });
+    await joinAndSettle(voice, channel("a"));
+    vi.useFakeTimers();
+
+    const held: (() => void)[] = [];
+    globals.__stoatSound = (fn) => {
+      held.push(fn);
+    };
+    const pushed: { kind: string; data?: Record<string, unknown> }[] = [];
+    globals.__stoatTrace = (kind, data) => {
+      pushed.push({ kind, data });
+    };
+
+    await voice.toggleMute();
+
+    expect(pushed).toEqual([{ kind: "toggle:mute", data: { micOn: false } }]);
+    expect(sounds).toEqual([]);
+    held[0]();
+    expect(sounds).toEqual(["mute"]);
+  });
+
+  test("push to talk reports on the press and on the release", async () => {
+    const globals = windowGlobals();
+    const reports: number[] = [];
+    globals.__stoatReportDeafen = (kind) => {
+      reports.push(kind);
+    };
+    const voice = createVoice({
+      inputMode: "push_to_talk",
+      pushToTalkReleaseDelay: 200,
+    });
+    await joinAndSettle(voice, channel("a"));
+    vi.useFakeTimers();
+
+    voice.setPushToTalk(true);
+    await vi.advanceTimersByTimeAsync(50);
+    voice.setPushToTalk(false);
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(reports).toEqual([3, 3]);
+  });
+
+  test("push to mute reports on the hold", async () => {
+    const globals = windowGlobals();
+    const reports: number[] = [];
+    globals.__stoatReportDeafen = (kind) => {
+      reports.push(kind);
+    };
+    const voice = createVoice();
+    await joinAndSettle(voice, channel("a"));
+    vi.useFakeTimers();
+
+    voice.setPushToMute(true);
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(reports).toEqual([3]);
+  });
+
+  /**
+   * Seed the four markers a user leave clears. The join is settled first, so the
+   * `disconnect()` connect() runs internally cannot clear them for free
+   */
+  const seedMarkers = () => {
+    session.store.setItem("stoat-voice-rejoin", "1");
+    session.store.setItem("stoat-voice-rejoin-nav", "1");
+    local.store.setItem("stoat-voice-rejoin-persist", "1");
+    local.store.setItem("stoat-screen-resume", "1");
+  };
+
+  test("a user leave clears the markers and bumps the counters", async () => {
+    const globals = windowGlobals();
+    const idle = vi.fn();
+    globals.__stoatNoiseIdle = idle;
+    const callLock = vi.fn();
+    globals.__stoatCallLockRelease = callLock;
+    const pillHide = vi.fn();
+    globals.__stoatRejoinPillHide = pillHide;
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    seedMarkers();
+    // seeded after the join, whose own internal disconnect() has already bumped
+    // both counters
+    globals.__stoatCallGen = 1;
+    globals.__stoatConnectRetry = 2;
+    voice.disconnect();
+
+    expect(globals.__stoatCallGen).toBe(2);
+    expect(idle).toHaveBeenCalled();
+    expect(callLock).toHaveBeenCalled();
+    expect(pillHide).toHaveBeenCalled();
+    expect(globals.__stoatConnectRetry).toBe(3);
+    expect(session.items.size).toBe(0);
+    expect(local.items.size).toBe(0);
+  });
+
+  test("an internal disconnect keeps the markers", async () => {
+    const globals = windowGlobals();
+    globals.__stoatInternalRtc = 1;
+    const callLock = vi.fn();
+    globals.__stoatCallLockRelease = callLock;
+    const pillHide = vi.fn();
+    globals.__stoatRejoinPillHide = pillHide;
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    seedMarkers();
+    voice.disconnect();
+
+    expect(globals.__stoatCallGen).toBe(2);
+    expect(callLock).not.toHaveBeenCalled();
+    expect(pillHide).not.toHaveBeenCalled();
+    expect(session.items.size).toBe(2);
+    expect(local.items.size).toBe(2);
+  });
+
+  test("a page leave keeps the screen-resume marker", async () => {
+    const globals = windowGlobals();
+    globals.__stoatPageLeaving = true;
+    const shareResumeClear = vi.fn();
+    globals.__stoatShareResumeClear = shareResumeClear;
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    seedMarkers();
+    voice.disconnect();
+
+    expect(shareResumeClear).not.toHaveBeenCalled();
+    expect(local.items.has("stoat-screen-resume")).toBe(true);
+  });
+
+  test("the share-resume clear wins over the store", async () => {
+    const globals = windowGlobals();
+    const shareResumeClear = vi.fn();
+    globals.__stoatShareResumeClear = shareResumeClear;
+    const voice = createVoice();
+
+    await joinAndSettle(voice, channel("a"));
+    seedMarkers();
+    voice.disconnect();
+
+    expect(shareResumeClear).toHaveBeenCalled();
+    expect(local.items.has("stoat-screen-resume")).toBe(true);
+  });
+
+  test("a channel switch does not play the leave sound", async () => {
+    const globals = windowGlobals();
+    const sounds: string[] = [];
+    const voice = createVoice({}, { playSound: (name) => sounds.push(name) });
+
+    await joinAndSettle(voice, channel("a"));
+    globals.__stoatSwitching = 1;
+    voice.disconnect();
+
+    expect(sounds).toEqual([]);
+  });
+
+  test("leaving the call plays the leave sound", async () => {
+    windowGlobals();
+    const sounds: string[] = [];
+    const voice = createVoice({}, { playSound: (name) => sounds.push(name) });
+
+    await joinAndSettle(voice, channel("a"));
+    voice.disconnect();
+
+    expect(sounds).toEqual(["userLeaveVoice"]);
   });
 });

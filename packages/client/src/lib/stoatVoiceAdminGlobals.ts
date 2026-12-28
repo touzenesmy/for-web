@@ -4,7 +4,9 @@
  * core, the reconnect pill and the sound gate read and write, plus the three
  * self-exposures `components/rtc/state.tsx` and `src/lib/events/v1.ts`
  * publish — `window.__stoatRtc` and `window.__stoatVoice` (the `Voice`
- * controller) and `window.__stoatState` (the `Client`).
+ * controller) and `window.__stoatState` (the `Client`) — and the bookkeeping
+ * the controller's own connect and disconnect paths keep: the room owner stamp,
+ * the join blip one-shot, the disconnect ring and the cross-slice callbacks.
  *
  * One module owns the names so every ported module can import the view instead
  * of each merging its own fields into the `Window` interface the way
@@ -113,6 +115,27 @@ export type StoatTraceUpload = (reason: string) => void;
 /** `window.__stoatSound` / `window.__stoatJoinSound`: run `fn` once quiet */
 export type StoatSoundRunner = (fn: () => void, budget?: number) => void;
 
+/** One `window.__stoatDisconnects` ring entry: the last twenty disconnects */
+export interface StoatDisconnect {
+  t: number;
+  reason: string;
+  channel: string | null;
+}
+
+/** `window.__stoatConnectWithRetry(channel, reason)`: let the ladder reconnect */
+export type StoatConnectWithRetry = (
+  channel: StoatTraceChannel | null | undefined,
+  reason: string,
+) => void;
+
+/** `window.__stoatReportDeafen(kind)`: report `is_receiving` / `is_publishing` */
+export type StoatReportDeafen = (kind: number) => void;
+
+/** `window.__voiceAdminUI`: the admin dialog, as the controller raises notices */
+export interface StoatVoiceAdminUi {
+  notice?: (title: string, message: string) => void;
+}
+
 /** `window.__voiceAdmin`: the four admin endpoints */
 export interface StoatVoiceAdminApi {
   state(): Promise<unknown>;
@@ -134,6 +157,17 @@ export interface StoatVoiceAdminGlobals {
   __stoatJoinedAt?: Record<string, number>;
   __stoatSwitching?: number;
   __stoatInternalRtc?: number;
+  /** `window.__stoatRoomOwner`: the room `connect()` created, stamped before
+   * the deferred effect writes it into the signal, so the ownership guard does
+   * not depend on when that effect flushes. `unknown` because the guard only
+   * ever compares it by identity against a `Room` */
+  __stoatRoomOwner?: unknown;
+  __stoatJoinBlip?: number;
+  __stoatJoinBlipT?: StoatVoiceAdminTimerHandle | null;
+  __stoatDisconnects?: StoatDisconnect[];
+  __stoatConnectRetry?: number;
+  __stoatPageLeaving?: boolean;
+  __stoatAutoReconnect?: boolean;
   __stoatVT?: StoatTraceEntry[];
   __stoatVTPending?: boolean;
   __stoatTrace?: StoatTracePush | null;
@@ -142,8 +176,16 @@ export interface StoatVoiceAdminGlobals {
   __stoatVoiceTraceDump?: (() => string) | null;
   __stoatVoiceTraceClear?: (() => void) | null;
   __voiceAdmin?: StoatVoiceAdminApi | null;
+  __voiceAdminUI?: StoatVoiceAdminUi | null;
   __stoatRejoinPillHide?: (() => void) | null;
   __stoatCancelReconnect?: (() => void) | null;
+  __stoatStampRejoin?: ((channel: string) => void) | null;
+  __stoatOnVoiceConnected?: ((channel: string) => void) | null;
+  __stoatReportDeafen?: StoatReportDeafen | null;
+  __stoatConnectWithRetry?: StoatConnectWithRetry | null;
+  __stoatShareResumeClear?: (() => void) | null;
+  __stoatCallLockRelease?: (() => void) | null;
+  __stoatNoiseIdle?: (() => void) | null;
   __stoatMicBusy?: (() => void) | null;
   __stoatMicMark?: (value: boolean) => boolean;
   __stoatCanPublish?: (() => boolean) | null;
