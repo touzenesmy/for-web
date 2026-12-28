@@ -207,6 +207,8 @@ type ServerMessage =
       type: "UserMoveVoiceChannel";
       node: string;
       token: string;
+      from: string;
+      to: string;
     }
   | {
       type: "UserSlowmodes";
@@ -1113,6 +1115,20 @@ export async function handleEvent(
       break;
     }
     case "VoiceChannelJoin": {
+      // A user is only in one channel — the Join drops the roster entry the
+      // other channels still keep
+      try {
+        for (const other of client.channels.toList()) {
+          if (
+            other.id !== event.id &&
+            other.voiceParticipants.has(event.state.id)
+          ) {
+            other.voiceParticipants.delete(event.state.id);
+          }
+        }
+      } catch {
+        /* a throwing channels view must not drop the Join */
+      }
       const channel = client.channels.getOrPartial(event.id);
       if (channel) {
         const existing = channel.voiceParticipants.get(event.state.id);
@@ -1143,9 +1159,36 @@ export async function handleEvent(
       break;
     }
     case "UserVoiceStateUpdate": {
+      const globals = stoatVoiceAdminGlobals();
       const channel = client.channels.getOrPartial(event.channel_id);
-      if (channel) {
-        const existing = channel.voiceParticipants.get(event.id);
+      try {
+        const me = client.user?.id;
+        const current = globals.__stoatRtc?.channel?.();
+        const currentId = current?.id || current?._id;
+        const leftAt = globals.__stoatLeftAt?.[event.channel_id];
+        const staleSelf = !!(
+          me &&
+          event.id === me &&
+          currentId &&
+          event.channel_id !== currentId &&
+          leftAt &&
+          Date.now() - leftAt < 10_000
+        );
+        // The channel we are in is never stale; only a late event for a channel
+        // we just left drops the roster entry, and it does so before the hooks
+        // run
+        if (staleSelf) {
+          if (channel?.voiceParticipants.get(event.id)) {
+            channel?.voiceParticipants.delete(event.id);
+          }
+          globals.__stoatTrace?.("event:stale", {
+            channel: event.channel_id,
+            data: event.data,
+            cur: currentId,
+          });
+          break;
+        }
+        const existing = channel?.voiceParticipants.get(event.id);
         if (existing) {
           existing.update(event.data);
         } else {
@@ -1154,12 +1197,115 @@ export async function handleEvent(
           // dropped. Keep it for the Join to apply.
           stashPendingVoiceState(event.channel_id, event.id, event.data);
         }
-        // todo: event
+        try {
+          if (event.id === me) {
+            let roster: { receiving: boolean; publishing: boolean } | null =
+              null;
+            try {
+              const callChannel = client.channels.get(event.channel_id);
+              const participant = callChannel?.voiceParticipants.get(me);
+              if (participant) {
+                roster = {
+                  receiving: participant.isReceiving(),
+                  publishing: participant.isPublishing(),
+                };
+              }
+            } catch {
+              /* the roster read must not drop the update */
+            }
+            globals.__stoatTrace?.("event:self", {
+              channel: event.channel_id,
+              data: event.data,
+              roster,
+              cur: currentId,
+              staleSelf,
+            });
+            if (currentId && event.channel_id === currentId && !roster) {
+              globals.__stoatTrace?.("event:self-no-roster", {
+                channel: event.channel_id,
+              });
+            }
+          }
+        } catch {
+          /* a throwing trace must not drop the update */
+        }
+        if (
+          me &&
+          event.id === me &&
+          currentId &&
+          event.channel_id !== currentId
+        ) {
+          const lastMoveTo = globals.__stoatMoveTo;
+          const now = Date.now();
+          if (
+            !(
+              lastMoveTo &&
+              lastMoveTo.id === event.channel_id &&
+              now - lastMoveTo.at < 1_000
+            )
+          ) {
+            const moved = client.channels.get(event.channel_id);
+            if (moved) {
+              globals.__stoatMoveTo = { id: event.channel_id, at: now };
+              globals.__stoatMoved?.(moved, event.channel_id);
+              globals.__stoatRtc?.connect?.(moved, undefined);
+            }
+          }
+        }
+        // A user is only in one channel — the update drops the roster entry the
+        // other channels still keep
+        for (const other of client.channels.toList()) {
+          if (
+            other.id !== event.channel_id &&
+            other.voiceParticipants.has(event.id)
+          ) {
+            other.voiceParticipants.delete(event.id);
+          }
+        }
+      } catch {
+        /* a throwing channels view must not drop the update */
       }
+      globals.__stoatServerFlagSync?.();
+      globals.__stoatServerMuteRefresh?.();
+      globals.__stoatServerDeafenRefresh?.();
       break;
     }
     case "UserMoveVoiceChannel": {
-      // todo
+      const globals = stoatVoiceAdminGlobals();
+      try {
+        const current = globals.__stoatRtc?.channel?.();
+        const currentId = current?.id || current?._id;
+        if (
+          currentId &&
+          event.from === currentId &&
+          event.to &&
+          event.to !== currentId
+        ) {
+          const moved = client.channels.get(event.to);
+          if (moved) {
+            const lastMoveTo = globals.__stoatMoveTo;
+            const now = Date.now();
+            if (
+              !(
+                lastMoveTo &&
+                lastMoveTo.id === event.to &&
+                now - lastMoveTo.at < 1_000
+              )
+            ) {
+              globals.__stoatMoveTo = { id: event.to, at: now };
+              globals.__stoatTrace?.("event:move", {
+                source: "private",
+                from: event.from,
+                to: event.to,
+              });
+              globals.__stoatMoved?.(moved, event.to);
+              globals.__stoatRtc?.connect?.(moved, undefined);
+            }
+          }
+        }
+      } catch {
+        /* a throwing channels view must not drop the move */
+      }
       break;
     }
     case "UserSlowmodes": {

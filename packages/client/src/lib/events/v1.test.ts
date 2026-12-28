@@ -9,25 +9,37 @@ type Event = Parameters<typeof handleEvent>[1];
 
 const channels = new Map<
   string,
-  { voiceParticipants: Map<string, VoiceParticipant> }
+  { id: string; voiceParticipants: Map<string, VoiceParticipant> }
 >();
 
 const client = {
   disposed: false,
   options: { debug: false },
+  user: { id: "ME" },
   channels: {
+    get: (id: string) => channels.get(id),
     getOrPartial: (id: string) => {
       let channel = channels.get(id);
       if (!channel) {
-        channel = { voiceParticipants: new Map() };
+        channel = { id, voiceParticipants: new Map() };
         channels.set(id, channel);
       }
       return channel;
     },
+    toList: () => [...channels.values()],
   },
 } as unknown as Client;
 
 const setReady = () => {};
+
+/**
+ * The window the trace and the admin core read the channel and the user off
+ */
+const windowGlobals = (): StoatVoiceAdminGlobals => {
+  const globals: StoatVoiceAdminGlobals = {};
+  vi.stubGlobal("window", globals);
+  return globals;
+};
 
 function join(
   channelId: string,
@@ -65,6 +77,14 @@ function update(
 function leave(channelId: string, user: string): Event {
   return { type: "VoiceChannelLeave", id: channelId, user };
 }
+
+function move(from: string, to: string): Event {
+  return { type: "UserMoveVoiceChannel", node: "N", token: "T", from, to };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("handleEvent voice state", () => {
   test("update applies to an existing record", async () => {
@@ -226,20 +246,222 @@ describe("handleEvent voice state", () => {
   });
 });
 
-describe("handleEvent publishes the client", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
+describe("handleEvent voice admin deltas", () => {
+  test("Join drops the user from the other channels", async () => {
+    windowGlobals();
+    await handleEvent(client, join("CH-J1", "U1"), setReady);
+    await handleEvent(client, join("CH-J2", "U1"), setReady);
+    expect(channels.get("CH-J2")!.voiceParticipants.size).toBe(1);
+    await handleEvent(client, join("CH-J1", "U1"), setReady);
+    expect(channels.get("CH-J1")!.voiceParticipants.size).toBe(1);
+    expect(channels.get("CH-J2")!.voiceParticipants.size).toBe(0);
   });
 
-  /**
-   * The window the trace and the admin core read the channel and the user off
-   */
-  const windowGlobals = (): StoatVoiceAdminGlobals => {
-    const globals: StoatVoiceAdminGlobals = {};
-    vi.stubGlobal("window", globals);
-    return globals;
-  };
+  test("update drops the user from the other channels", async () => {
+    windowGlobals();
+    await handleEvent(client, join("CH-K1", "U1"), setReady);
+    await handleEvent(client, join("CH-K2", "U1"), setReady);
+    await handleEvent(
+      client,
+      update("CH-K2", "U1", { is_publishing: false }),
+      setReady,
+    );
+    expect(channels.get("CH-K1")!.voiceParticipants.size).toBe(0);
+    expect(
+      channels.get("CH-K2")!.voiceParticipants.get("U1")!.isPublishing(),
+    ).toBe(false);
+  });
 
+  test("a stale self update drops the entry before the hooks", async () => {
+    const globals = windowGlobals();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-RTC" }) };
+    globals.__stoatLeftAt = { "CH-OLD": Date.now() };
+    globals.__stoatTrace = vi.fn();
+    globals.__stoatServerFlagSync = vi.fn();
+    globals.__stoatServerMuteRefresh = vi.fn();
+    globals.__stoatServerDeafenRefresh = vi.fn();
+    await handleEvent(client, join("CH-OLD", "ME"), setReady);
+    await handleEvent(
+      client,
+      update("CH-OLD", "ME", { is_publishing: false }),
+      setReady,
+    );
+    expect(channels.get("CH-OLD")!.voiceParticipants.size).toBe(0);
+    expect(globals.__stoatTrace).toHaveBeenCalledWith("event:stale", {
+      channel: "CH-OLD",
+      data: { is_publishing: false },
+      cur: "CH-RTC",
+    });
+    expect(globals.__stoatServerFlagSync).not.toHaveBeenCalled();
+    expect(globals.__stoatServerMuteRefresh).not.toHaveBeenCalled();
+    expect(globals.__stoatServerDeafenRefresh).not.toHaveBeenCalled();
+  });
+
+  test("the stale window expires after ten seconds", async () => {
+    const globals = windowGlobals();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-RTC" }) };
+    globals.__stoatLeftAt = { "CH-AGE": Date.now() };
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(10_001);
+    await handleEvent(client, join("CH-AGE", "ME"), setReady);
+    await handleEvent(
+      client,
+      update("CH-AGE", "ME", { is_publishing: false }),
+      setReady,
+    );
+    vi.useRealTimers();
+    expect(channels.get("CH-AGE")!.voiceParticipants.size).toBe(1);
+    expect(
+      channels.get("CH-AGE")!.voiceParticipants.get("ME")!.isPublishing(),
+    ).toBe(false);
+  });
+
+  test("an update for the channel we are in is never stale", async () => {
+    const globals = windowGlobals();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-CUR" }) };
+    globals.__stoatLeftAt = { "CH-CUR": Date.now() };
+    await handleEvent(client, join("CH-CUR", "ME"), setReady);
+    await handleEvent(
+      client,
+      update("CH-CUR", "ME", { is_publishing: false }),
+      setReady,
+    );
+    expect(channels.get("CH-CUR")!.voiceParticipants.size).toBe(1);
+    expect(
+      channels.get("CH-CUR")!.voiceParticipants.get("ME")!.isPublishing(),
+    ).toBe(false);
+  });
+
+  test("a self update traces the roster", async () => {
+    const globals = windowGlobals();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-RTC" }) };
+    globals.__stoatTrace = vi.fn();
+    await handleEvent(client, join("CH-SELF", "ME"), setReady);
+    await handleEvent(
+      client,
+      update("CH-SELF", "ME", { is_publishing: false }),
+      setReady,
+    );
+    expect(globals.__stoatTrace).toHaveBeenCalledWith("event:self", {
+      channel: "CH-SELF",
+      data: { is_publishing: false },
+      roster: { receiving: true, publishing: false },
+      cur: "CH-RTC",
+      staleSelf: false,
+    });
+  });
+
+  test("a self update with no roster record traces self-no-roster", async () => {
+    const globals = windowGlobals();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-EMPTY" }) };
+    globals.__stoatTrace = vi.fn();
+    await handleEvent(
+      client,
+      update("CH-EMPTY", "ME", { is_publishing: false }),
+      setReady,
+    );
+    expect(globals.__stoatTrace).toHaveBeenCalledWith("event:self", {
+      channel: "CH-EMPTY",
+      data: { is_publishing: false },
+      roster: null,
+      cur: "CH-EMPTY",
+      staleSelf: false,
+    });
+    expect(globals.__stoatTrace).toHaveBeenCalledWith("event:self-no-roster", {
+      channel: "CH-EMPTY",
+    });
+  });
+
+  test("a self move-join follows once a second", async () => {
+    const globals = windowGlobals();
+    const moved = vi.fn();
+    const connect = vi.fn();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-RTC" }), connect };
+    globals.__stoatMoved = moved;
+    await handleEvent(client, join("CH-MV", "OTHER"), setReady);
+    await handleEvent(
+      client,
+      update("CH-MV", "ME", { is_publishing: false }),
+      setReady,
+    );
+    expect(moved).toHaveBeenCalledTimes(1);
+    expect(moved).toHaveBeenCalledWith(channels.get("CH-MV"), "CH-MV");
+    expect(connect).toHaveBeenCalledWith(channels.get("CH-MV"), undefined);
+    expect(globals.__stoatMoveTo?.id).toBe("CH-MV");
+    await handleEvent(
+      client,
+      update("CH-MV", "ME", { is_receiving: false }),
+      setReady,
+    );
+    expect(moved).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(1_000);
+    await handleEvent(
+      client,
+      update("CH-MV", "ME", { camera: true }),
+      setReady,
+    );
+    vi.useRealTimers();
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+
+  test("the move event follows the private move once a second", async () => {
+    const globals = windowGlobals();
+    const moved = vi.fn();
+    const connect = vi.fn();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-RTC" }), connect };
+    globals.__stoatMoved = moved;
+    globals.__stoatTrace = vi.fn();
+    await handleEvent(client, join("CH-DST", "OTHER"), setReady);
+    await handleEvent(client, move("CH-RTC", "CH-DST"), setReady);
+    expect(globals.__stoatTrace).toHaveBeenCalledWith("event:move", {
+      source: "private",
+      from: "CH-RTC",
+      to: "CH-DST",
+    });
+    expect(moved).toHaveBeenCalledWith(channels.get("CH-DST"), "CH-DST");
+    expect(connect).toHaveBeenCalledWith(channels.get("CH-DST"), undefined);
+    expect(globals.__stoatMoveTo?.id).toBe("CH-DST");
+    await handleEvent(client, move("CH-RTC", "CH-DST"), setReady);
+    expect(moved).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(1_000);
+    await handleEvent(client, move("CH-RTC", "CH-DST"), setReady);
+    vi.useRealTimers();
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+
+  test("the move event ignores other sources and same-channel targets", async () => {
+    const globals = windowGlobals();
+    const moved = vi.fn();
+    globals.__stoatRtc = { channel: () => ({ id: "CH-RTC" }) };
+    globals.__stoatMoved = moved;
+    await handleEvent(client, join("CH-OTHER2", "OTHER"), setReady);
+    await handleEvent(client, move("CH-OTHER1", "CH-OTHER2"), setReady);
+    expect(moved).not.toHaveBeenCalled();
+    await handleEvent(client, move("CH-RTC", "CH-RTC"), setReady);
+    expect(moved).not.toHaveBeenCalled();
+  });
+
+  test("an update runs the server flag hooks", async () => {
+    const globals = windowGlobals();
+    globals.__stoatServerFlagSync = vi.fn();
+    globals.__stoatServerMuteRefresh = vi.fn();
+    globals.__stoatServerDeafenRefresh = vi.fn();
+    await handleEvent(client, join("CH-HOOK", "U1"), setReady);
+    expect(globals.__stoatServerFlagSync).not.toHaveBeenCalled();
+    await handleEvent(
+      client,
+      update("CH-HOOK", "U1", { is_publishing: false }),
+      setReady,
+    );
+    expect(globals.__stoatServerFlagSync).toHaveBeenCalledTimes(1);
+    expect(globals.__stoatServerMuteRefresh).toHaveBeenCalledTimes(1);
+    expect(globals.__stoatServerDeafenRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("handleEvent publishes the client", () => {
   test("every event hands the client to the window", async () => {
     const globals = windowGlobals();
 

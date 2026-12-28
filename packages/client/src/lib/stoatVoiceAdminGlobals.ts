@@ -8,6 +8,10 @@
  * the controller's own connect and disconnect paths keep: the room owner stamp,
  * the join blip one-shot, the disconnect ring and the cross-slice callbacks.
  *
+ * The event-dispatch deltas in `src/lib/events/v1.ts` read and write the move
+ * dedupe (`__stoatMoveTo`), the follow-along callback (`__stoatMoved`) and the
+ * three server-flag refreshes too.
+ *
  * One module owns the names so every ported module can import the view instead
  * of each merging its own fields into the `Window` interface the way
  * `stoatPopout.ts` does.
@@ -17,6 +21,8 @@
  * `window` through `stoatVoiceAdminGlobals()`, so no `declare global` is needed
  * and a test can inject a plain object.
  */
+
+import type { Channel } from "./classes/Channel.js";
 
 /** A timer handle, whatever the environment types it as */
 export type StoatVoiceAdminTimerHandle = ReturnType<typeof setTimeout>;
@@ -57,6 +63,13 @@ export interface StoatRtcView {
   layout?: () => unknown;
   room?: () => StoatRoomView | null | undefined;
   disconnect?: () => void;
+  /** `window.__stoatRtc.connect(channel, auth)`: connect to a channel. The
+   * controller is the only implementation, so both parameters mirror its own
+   * `connect` */
+  connect?: (
+    channel: Channel,
+    auth?: { url: string; token: string },
+  ) => unknown;
 }
 
 /** `window.__stoatState`: the `Client`. The two readers only need one string
@@ -155,6 +168,18 @@ export interface StoatVoiceAdminGlobals {
   __stoatState?: StoatStateView | null;
   __stoatLeftAt?: Record<string, number>;
   __stoatJoinedAt?: Record<string, number>;
+  /** `window.__stoatMoveTo`: the last follow-along move, so the event dispatch
+   * can dedupe a repeat within a second */
+  __stoatMoveTo?: { id: string; at: number } | null;
+  /** `window.__stoatMoved(channel, channelId)`: the controller follows a
+   * private move to another channel */
+  __stoatMoved?: ((channel: unknown, channelId: string) => void) | null;
+  /** `window.__stoatServerFlagSync`, `__stoatServerMuteRefresh` and
+   * `__stoatServerDeafenRefresh`: refresh the server-side flags once an event
+   * has touched the voice rosters */
+  __stoatServerFlagSync?: (() => void) | null;
+  __stoatServerMuteRefresh?: (() => void) | null;
+  __stoatServerDeafenRefresh?: (() => void) | null;
   __stoatSwitching?: number;
   __stoatInternalRtc?: number;
   /** `window.__stoatRoomOwner`: the room `connect()` created, stamped before
