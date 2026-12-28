@@ -17,9 +17,12 @@
  *   idle       -> nothing on screen
  *
  * In a plain browser `window.native.update` does not exist, so installing is a
- * no-op and the web client keeps behaving exactly as before. The Desktop
- * settings page installs this on module load — that page owns the bridge, and
- * the channel card lives there too.
+ * no-op and the web client keeps behaving exactly as before. `index.tsx` imports
+ * this module for the side effect, so the entry build carries the UI and the
+ * deploy-time `patch-update.js` sees `window.__stoatUpdate` in the bundle and
+ * stands aside instead of injecting its own copy. The Desktop settings page still
+ * sees the same guarded module — that page owns the bridge, and the channel card
+ * lives there too.
  *
  * The bridge also publishes `channel` and `rollback`. A downloaded rollback
  * pill reads "Update 1.7.4 (rollback)", and when the Desktop settings page is
@@ -832,3 +835,8 @@ export function installStoatUpdate(): void {
     }
   }, 1000);
 }
+
+// install on import: index.tsx imports this module, so the pill, the overlay and
+// the Desktop settings card exist before the first render, and patch-update.js
+// stands aside on a source build instead of injecting its own copy
+if (typeof window !== "undefined") installStoatUpdate();
