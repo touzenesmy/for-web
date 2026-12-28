@@ -60,6 +60,24 @@ const AFK_TOAST_MUTE =
 /** The endpoint the config is read from */
 const AFK_PATH = "/afk";
 
+/** The empty store, off the browser */
+const emptyStorage = (): StoatVoiceAdminStorage => {
+  let value: string | null = null;
+  return {
+    getItem: () => value,
+    setItem: (_key, next) => {
+      value = next;
+    },
+    removeItem: () => {
+      value = null;
+    },
+  };
+};
+
+/** `localStorage`, where the session token is read from, or the empty store off the browser */
+const defaultLocal = (): StoatVoiceAdminStorage =>
+  typeof localStorage === "undefined" ? emptyStorage() : localStorage;
+
 /** Everything a test can hand the AFK watcher */
 export interface StoatAfkDeps {
   /** The globals to read and write; `window` by default */
@@ -93,9 +111,8 @@ export function createStoatAfk(deps?: StoatAfkDeps): StoatAfk {
   const globals = deps?.globals ?? stoatVoiceAdminGlobals;
   const timers = deps?.timers ?? stoatVoiceAdminTimers;
   const now = deps?.now ?? (() => Date.now());
-  const call =
-    deps?.call ??
-    stoatVoiceAdminCall({ local: deps?.local, fetch: deps?.fetch });
+  const local = deps?.local ?? defaultLocal();
+  const call = deps?.call ?? stoatVoiceAdminCall({ local, fetch: deps?.fetch });
 
   let cached: StoatAfkConfig | null = null;
   let cachedAt = 0;

@@ -153,6 +153,10 @@ const emptyLocal = (): StoatVoiceAdminStorage => {
   };
 };
 
+/** `localStorage`, where the auth lives, or the empty store off the browser */
+const defaultLocal = (): StoatVoiceAdminStorage =>
+  typeof localStorage === "undefined" ? emptyLocal() : localStorage;
+
 /** The real fetch */
 const defaultFetch: StoatVoiceAdminFetch = (url, init) =>
   fetch(url, init) as Promise<StoatVoiceAdminResponse>;
@@ -172,7 +176,7 @@ export function createStoatVoiceAdminCore(
   deps?: StoatVoiceAdminCoreDeps,
 ): StoatVoiceAdminCore {
   const globals = deps?.globals ?? stoatVoiceAdminGlobals;
-  const local = deps?.local ?? emptyLocal();
+  const local = deps?.local ?? defaultLocal();
   const fetchAdmin = deps?.fetch ?? defaultFetch;
 
   /** `localStorage.auth`, `session.token`, or null */
@@ -253,7 +257,7 @@ export interface StoatVoiceAdminCallDeps {
 export function stoatVoiceAdminCall(
   deps?: StoatVoiceAdminCallDeps,
 ): StoatVoiceAdminCall {
-  const local = deps?.local ?? emptyLocal();
+  const local = deps?.local ?? defaultLocal();
   const fetchAdmin = deps?.fetch ?? defaultFetch;
 
   return async (path: string) => {
@@ -282,7 +286,7 @@ export type StoatVoiceAdminPost = (
 export function stoatVoiceAdminPost(
   deps?: StoatVoiceAdminCallDeps,
 ): StoatVoiceAdminPost {
-  const local = deps?.local ?? emptyLocal();
+  const local = deps?.local ?? defaultLocal();
   const fetchAdmin = deps?.fetch ?? defaultFetch;
 
   return async (path: string, body: object | null) => {

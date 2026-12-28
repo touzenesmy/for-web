@@ -6,8 +6,9 @@
  * handles it hands back, the guard that leaves a first installer alone, the boot
  * entry, the build stamp landing after it and the embedded build id winning over
  * the resolved one, the 4 s boot upload, the stale service-worker check's single
- * read at install and its one reload, what `dispose()` unwinds, and the import-time
- * self-install `index.tsx` relies on.
+ * read at install and its one reload, what `dispose()` unwinds, that the published
+ * `__voiceAdmin` authenticates off the browser's `localStorage.auth`, and the
+ * import-time self-install `index.tsx` relies on.
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -17,6 +18,7 @@ import type {
   StoatVoiceAdminInstaller,
 } from "./stoatVoiceAdmin";
 import { createStoatVoiceAdminInstaller } from "./stoatVoiceAdmin";
+import type { StoatVoiceAdminRequestInit } from "./stoatVoiceAdminCore";
 import type {
   StoatSidebarFlags,
   StoatTraceEntry,
@@ -31,6 +33,12 @@ import type { StoatTraceRequestInit } from "./stoatVoiceTrace";
 interface Posted {
   url: string;
   init: StoatTraceRequestInit;
+}
+
+/** The request the published `__voiceAdmin` posts */
+interface AdminPosted {
+  url: string;
+  init: StoatVoiceAdminRequestInit;
 }
 
 /** The read the stale service-worker check makes */
@@ -186,6 +194,8 @@ const createHarness = (): Harness => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe("the installer", () => {
@@ -515,6 +525,31 @@ describe("the installer", () => {
     expect(globals.__stoatWatch).toBe(foreignWatch);
     expect(globals.__voiceAdminUI).toBe(foreignUi);
     expect(globals.__stoatSidebarFlags).toBe(foreignFlags);
+  });
+
+  test("the published __voiceAdmin posts the browser's session token", async () => {
+    const posted: AdminPosted[] = [];
+    localStorage.setItem("auth", JSON.stringify({ session: { token: "tok" } }));
+    vi.stubGlobal("fetch", (url: string, init: StoatVoiceAdminRequestInit) => {
+      posted.push({ url, init });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({}),
+      });
+    });
+
+    const { globals, installer } = createHarness();
+    installer.install();
+
+    const api = globals.__voiceAdmin;
+    expect(api).toBeDefined();
+    await api?.state();
+
+    // the flags mirror posts its own `GET /server-deafen` as it is built
+    const state = posted.find((one) => one.url === "/voice-admin/state");
+    expect(state?.init.method).toBe("GET");
+    expect(state?.init.headers["X-Session-Token"]).toBe("tok");
   });
 });
 
