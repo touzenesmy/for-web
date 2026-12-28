@@ -2,13 +2,16 @@
  * @vitest-environment jsdom
  *
  * The foundation installer over injected globals, an injected document, timers,
- * href and stamp: the forty-three globals it publishes and the module handles it
- * hands back, the guard that leaves a first installer alone, the boot entry and
- * the build stamp landing after it, the 4 s boot upload, what `dispose()` unwinds,
- * and the import-time self-install `index.tsx` relies on.
+ * href, stamp and build id: the forty-three globals it publishes and the module
+ * handles it hands back, the guard that leaves a first installer alone, the boot
+ * entry, the build stamp landing after it and the embedded build id winning over
+ * the resolved one, the 4 s boot upload, the stale service-worker check's single
+ * read at install and its one reload, what `dispose()` unwinds, and the import-time
+ * self-install `index.tsx` relies on.
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
+import type { StoatStaleSwRequestInit } from "./stoatStaleSw";
 import type {
   StoatVoiceAdminDeps,
   StoatVoiceAdminInstaller,
@@ -28,6 +31,15 @@ interface Posted {
   url: string;
   init: StoatTraceRequestInit;
 }
+
+/** The read the stale service-worker check makes */
+interface StaleRequested {
+  url: string;
+  init: StoatStaleSwRequestInit;
+}
+
+/** The epoch-scale clock the stale check runs against */
+const STALE_NOW = 1_700_000_000_000;
 
 /** The payload the boot upload posts */
 interface PostedPayload {
@@ -102,6 +114,8 @@ const store = (): StoatVoiceAdminStorage => {
 interface Harness {
   globals: StoatVoiceAdminGlobals;
   posted: Posted[];
+  /** Every read the stale service-worker check made */
+  stale: StaleRequested[];
   installer: StoatVoiceAdminInstaller;
   /** Build another installer over the same globals */
   build: (overrides?: StoatVoiceAdminDeps) => StoatVoiceAdminInstaller;
@@ -112,6 +126,7 @@ interface Harness {
 const createHarness = (): Harness => {
   const globals: StoatVoiceAdminGlobals = {};
   const posted: Posted[] = [];
+  const stale: StaleRequested[] = [];
 
   vi.useFakeTimers();
 
@@ -129,6 +144,20 @@ const createHarness = (): Harness => {
       },
       href: () => "https://stoat.chat/app",
       stamp: () => Promise.resolve("stamp"),
+      buildId: () => "",
+      staleSw: {
+        fetch: (url, init) => {
+          stale.push({ url, init });
+          return Promise.resolve({
+            ok: true,
+            text: () => Promise.resolve(""),
+          });
+        },
+        session: store(),
+        location: { reload: () => undefined },
+        now: () => STALE_NOW,
+        log: () => undefined,
+      },
       trace: {
         session: store(),
         local: store(),
@@ -144,6 +173,7 @@ const createHarness = (): Harness => {
   return {
     globals,
     posted,
+    stale,
     installer: build(),
     build,
     advance: (ms: number) => {
@@ -181,6 +211,7 @@ describe("the installer", () => {
     expect(installer.ladder()).not.toBeNull();
     expect(installer.ghost()).not.toBeNull();
     expect(installer.shareResume()).not.toBeNull();
+    expect(installer.staleSw()).not.toBeNull();
     expect(installer.ui()).not.toBeNull();
     expect(installer.drag()).not.toBeNull();
     expect(installer.admin()).not.toBeNull();
@@ -259,6 +290,61 @@ describe("the installer", () => {
     await Promise.resolve();
 
     expect(globals.__stoatVoiceTrace?.().build).toBeNull();
+  });
+
+  test("the embedded build id wins over the resolved stamp", async () => {
+    const { globals, build } = createHarness();
+    const installer = build({ buildId: () => "embedded" });
+    installer.install();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(globals.__stoatVoiceTrace?.().build).toBe("embedded");
+  });
+
+  test("install() reads the served build id once", async () => {
+    const { build, stale } = createHarness();
+    const installer = build();
+    installer.install();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(stale).toEqual([
+      { url: `/build.txt?t=${STALE_NOW}`, init: { cache: "no-store" } },
+    ]);
+  });
+
+  test("the check reloads once when the served id differs", async () => {
+    let reloads = 0;
+    const { build, stale } = createHarness();
+    const installer = build({
+      staleSw: {
+        fetch: (url, init) => {
+          stale.push({ url, init });
+          return Promise.resolve({
+            ok: true,
+            text: () => Promise.resolve("other"),
+          });
+        },
+        session: store(),
+        location: {
+          reload: () => {
+            reloads += 1;
+          },
+        },
+        now: () => STALE_NOW,
+        log: () => undefined,
+        currentId: () => "embedded",
+      },
+    });
+    installer.install();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(stale).toEqual([
+      { url: `/build.txt?t=${STALE_NOW}`, init: { cache: "no-store" } },
+    ]);
+    expect(reloads).toBe(1);
   });
 
   test("the boot upload posts the ring once the timer fires", () => {
@@ -352,6 +438,7 @@ describe("the installer", () => {
     expect(installer.ladder()).toBeNull();
     expect(installer.ghost()).toBeNull();
     expect(installer.shareResume()).toBeNull();
+    expect(installer.staleSw()).toBeNull();
     expect(installer.ui()).toBeNull();
     expect(installer.drag()).toBeNull();
     expect(installer.admin()).toBeNull();

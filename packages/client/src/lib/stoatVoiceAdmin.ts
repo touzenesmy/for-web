@@ -23,7 +23,9 @@
  * `__stoatOnVoiceConnected`), the admin dialogs and the sidebar drag (`__voiceAdminUI`), then
  * booting the ring with a `boot` entry and one upload. The republish watcher publishes nothing:
  * it reads `__stoatCanPublish`, `__stoatRtc` and `__stoatTrace` and asks
- * `syncMicrophone()`, all of which the earlier modules already published.
+ * `syncMicrophone()`, all of which the earlier modules already published. The stale
+ * service-worker check publishes nothing either: it reads `/build.txt` and reloads once when
+ * the served id differs from the one the bundle carries.
  * This is the same wiring as a factory: one mount is one instance of each module,
  * `install()` publishes them and `dispose()` unwinds exactly that instance.
  *
@@ -32,8 +34,14 @@
  *     guards on `window.__stoatTrace` instead, so a second installer leaves the
  *     first one's modules and published globals alone
  *   - the patch inlined `BUILD`, the sha256 over the injected bundles computed at
- *     deploy time, into every snapshot and the boot entry; this resolves it once
- *     through `collectBuildStamp()` at install and carries `null` until it lands
+ *     deploy time, into every snapshot and the boot entry; this carries the id
+ *     `buildStamp.plugin.ts` defines at build time and hands it to every snapshot, and
+ *     only falls back to `collectBuildStamp()` at install when the bundle carries none
+ *   - the patch ran the stale service-worker check inline in the one pass, as a promise
+ *     it never awaited; the installer builds it after the screen-share resume and calls its
+ *     `check()` once at install. The check arms nothing and publishes nothing, so there is
+ *     nothing for `dispose()` to unwind, and it is reachable through the installer's
+ *     `staleSw()`
  *   - the patch reached for `window`, `document` and `setTimeout` directly; the
  *     installer routes all three through `globals()`, `document` and `timers()`,
  *     and hands each module its own deps so a test can inject plain objects
@@ -110,6 +118,8 @@ import type {
 import { createStoatShareResume } from "./stoatShareResume";
 import type { StoatSoundGate, StoatSoundGateDeps } from "./stoatSoundGate";
 import { createStoatSoundGate } from "./stoatSoundGate";
+import type { StoatStaleSw, StoatStaleSwDeps } from "./stoatStaleSw";
+import { createStoatStaleSw, stoatBuildId } from "./stoatStaleSw";
 import type { StoatToast, StoatToastDeps } from "./stoatToast";
 import { createStoatToast } from "./stoatToast";
 import type {
@@ -188,12 +198,16 @@ export interface StoatVoiceAdminDeps {
   ghost?: StoatSelfGhostDeps;
   /** The deps of the one-click screen-share resume */
   shareResume?: StoatShareResumeDeps;
+  /** The deps of the stale service-worker check */
+  staleSw?: StoatStaleSwDeps;
   /** The deps of the admin UI dialogs */
   ui?: StoatVoiceAdminUiDeps;
   /** The deps of the sidebar drag-and-drop */
   drag?: StoatDragDropDeps;
   /** The build stamp; `collectBuildStamp()` by default */
   stamp?: () => Promise<string>;
+  /** The build id the bundle carries; the embedded constant by default */
+  buildId?: () => string;
   /** `location.href`, for the boot entry */
   href?: () => string;
 }
@@ -218,6 +232,7 @@ export interface StoatVoiceAdminInstaller {
   ladder(): StoatRejoinLadder | null;
   ghost(): StoatSelfGhost | null;
   shareResume(): StoatShareResume | null;
+  staleSw(): StoatStaleSw | null;
   ui(): StoatVoiceAdminUiModule | null;
   drag(): StoatDragDrop | null;
   admin(): StoatVoiceAdminCore | null;
@@ -242,6 +257,7 @@ export function createStoatVoiceAdminInstaller(
   const doc = deps?.document === undefined ? defaultDocument() : deps.document;
   const href = deps?.href ?? defaultHref;
   const stamp = deps?.stamp ?? collectBuildStamp;
+  const buildId = deps?.buildId ?? stoatBuildId;
 
   let traceRef: StoatVoiceTrace | null = null;
   let coreRef: StoatVoiceAdminCore | null = null;
@@ -260,10 +276,11 @@ export function createStoatVoiceAdminInstaller(
   let ladderRef: StoatRejoinLadder | null = null;
   let ghostRef: StoatSelfGhost | null = null;
   let shareResumeRef: StoatShareResume | null = null;
+  let staleSwRef: StoatStaleSw | null = null;
   let uiRef: StoatVoiceAdminUiModule | null = null;
   let dragRef: StoatDragDrop | null = null;
   let bootTimer: StoatVoiceAdminTimerHandle | null = null;
-  let buildStamp: string | null = null;
+  let buildStamp: string | null = buildId() || null;
 
   function install(): boolean {
     if (globals().__stoatTrace) return false;
@@ -365,6 +382,7 @@ export function createStoatVoiceAdminInstaller(
       lock: callLock,
       ...deps?.shareResume,
     });
+    const staleSw = createStoatStaleSw(deps?.staleSw);
     const ui = createStoatVoiceAdminUi({
       globals,
       document: doc,
@@ -394,6 +412,7 @@ export function createStoatVoiceAdminInstaller(
     ladderRef = ladder;
     ghostRef = ghost;
     shareResumeRef = shareResume;
+    staleSwRef = staleSw;
     uiRef = ui;
     dragRef = drag;
 
@@ -444,9 +463,10 @@ export function createStoatVoiceAdminInstaller(
 
     trace.hydrate();
     trace.push("boot", { build: buildStamp, href: href() });
+    void staleSw.check();
     stamp()
       .then((value) => {
-        buildStamp = value;
+        if (buildStamp === null) buildStamp = value;
       })
       .catch(() => undefined);
     bootTimer = timers.timeout(() => trace.upload("boot"), BOOT_UPLOAD_MS);
@@ -488,6 +508,7 @@ export function createStoatVoiceAdminInstaller(
     ghostRef = null;
     const shareResume = shareResumeRef;
     shareResumeRef = null;
+    staleSwRef = null;
     const ui = uiRef;
     uiRef = null;
     const drag = dragRef;
@@ -611,6 +632,7 @@ export function createStoatVoiceAdminInstaller(
     ladder: () => ladderRef,
     ghost: () => ghostRef,
     shareResume: () => shareResumeRef,
+    staleSw: () => staleSwRef,
     ui: () => uiRef,
     drag: () => dragRef,
     admin: () => coreRef,
