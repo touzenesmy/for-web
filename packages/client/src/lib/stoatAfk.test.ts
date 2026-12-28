@@ -2,17 +2,30 @@
  * The AFK watcher against injected globals, timers, clock and GET: the 30 s cache
  * of the config, the channel it publishes for the menu gate, the two notices it
  * raises on the way in and the latch that raises one per visit, `target()` against
- * the roster, the 2 s interval, `dispose()` and the two failures the pass swallows.
+ * the roster, the default GET's session token read off the browser's `localStorage`,
+ * the 2 s interval, `dispose()` and the two failures the pass swallows.
  */
 
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { StoatAfk } from "./stoatAfk";
 import { createStoatAfk } from "./stoatAfk";
-import type { StoatVoiceAdminCall } from "./stoatVoiceAdminCore";
+import type {
+  StoatVoiceAdminCall,
+  StoatVoiceAdminRequestInit,
+} from "./stoatVoiceAdminCore";
 import type { StoatVoiceAdminGlobals } from "./stoatVoiceAdminGlobals";
 
 /** The endpoint the config is read from */
 const AFK = "/afk";
+
+/** The `localStorage` key the session token is read from */
+const AUTH = "auth";
+
+/** The auth the browser's `localStorage` carries */
+const TOKEN = JSON.stringify({ session: { token: "tok" } });
+
+/** An injected store's auth, to tell it apart from the browser's */
+const DEP_TOKEN = JSON.stringify({ session: { token: "dep" } });
 
 /** The detect-only notice */
 const DETECT = "AFK channel — detection only, publishing is allowed";
@@ -400,5 +413,89 @@ describe("the interval", () => {
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(paths).toEqual([AFK]);
+  });
+});
+
+describe("the browser default", () => {
+  const posted: { url: string; init: StoatVoiceAdminRequestInit }[] = [];
+
+  /** Stub the browser: the auth in `localStorage`, and the fetch that answers */
+  const stubBrowser = (auth: string | null): void => {
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === AUTH ? auth : null),
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    });
+    vi.stubGlobal("fetch", (url: string, init: StoatVoiceAdminRequestInit) => {
+      posted.push({ url, init });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve<Reply>({ channel: "afk" }),
+      });
+    });
+  };
+
+  beforeEach(() => {
+    posted.length = 0;
+    // the factory arms the 2 s interval with the timers it is given
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("the default GET carries the session token off the browser's store", async () => {
+    stubBrowser(TOKEN);
+    const v = voice();
+    const afk = createStoatAfk({ globals: () => v.globals });
+
+    await afk.watch();
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0].url).toBe("/voice-admin/afk");
+    expect(posted[0].init.headers["X-Session-Token"]).toBe("tok");
+  });
+
+  test("the published channel and the notice come through the default GET", async () => {
+    stubBrowser(TOKEN);
+    const v = voice();
+    const afk = createStoatAfk({ globals: () => v.globals });
+
+    await afk.watch();
+
+    expect(afk.channel).toBe("afk");
+    expect(v.globals.__stoatAfkChannel).toBe("afk");
+    expect(v.toasts).toEqual([[MUTE, 6000]]);
+  });
+
+  test("with no auth in the store nothing is posted", async () => {
+    stubBrowser(null);
+    const v = voice();
+    const afk = createStoatAfk({ globals: () => v.globals });
+
+    await afk.watch();
+
+    expect(posted).toEqual([]);
+    expect(v.globals.__stoatAfkChannel).toBeUndefined();
+    expect(v.toasts).toEqual([]);
+  });
+
+  test("an injected local store is read instead of the browser's", async () => {
+    stubBrowser(TOKEN);
+    const v = voice();
+    const afk = createStoatAfk({
+      globals: () => v.globals,
+      local: {
+        getItem: (key: string) => (key === AUTH ? DEP_TOKEN : null),
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+    });
+
+    await afk.watch();
+
+    expect(posted[0].init.headers["X-Session-Token"]).toBe("dep");
   });
 });
