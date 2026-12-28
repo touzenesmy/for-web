@@ -10,6 +10,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import solidPlugin from "vite-plugin-solid";
 import solidSvg from "vite-plugin-solid-svg";
 
+import buildStamp from "./buildStamp.plugin";
 import codegenPlugin from "./codegen.plugin";
 import { addFontPreload } from "./fontpreload.plugin";
 
@@ -33,6 +34,7 @@ export default defineConfig({
       defaultAsComponent: false,
     }),
     addFontPreload(),
+    buildStamp(),
     legacy({
       // Chrome, Edge and Firefox are set by Uint8Array.prototype.toBase64.
       // Safari stays at 17 on purpose: iPad 6 and similar devices can't update past iPadOS 17

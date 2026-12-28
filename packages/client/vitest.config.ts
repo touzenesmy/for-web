@@ -4,10 +4,12 @@ import { fileURLToPath } from "node:url";
 import solidPlugin from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
 
+import buildStamp from "./buildStamp.plugin";
+
 const root = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
-  plugins: [solidPlugin()],
+  plugins: [solidPlugin(), buildStamp()],
   resolve: {
     alias: {
       "styled-system": root + "styled-system",

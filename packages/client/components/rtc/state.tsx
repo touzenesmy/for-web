@@ -21,6 +21,7 @@ import {
   SCREEN_SHARE_LOW,
   screenShareQualities,
 } from "@stoat/lib/screenShare";
+import { stoatVoiceAdminGlobals } from "@stoat/lib/stoatVoiceAdminGlobals";
 import {
   AudioPresets,
   LocalTrackPublication,
@@ -54,6 +55,41 @@ type State =
   | "RECONNECTING";
 
 export type VoiceLayout = "fullscreen" | "expanded" | "collapsed" | undefined;
+
+/** `livekit-client`'s `DisconnectReason`, by number, the way the ring logged it */
+const DISCONNECT_REASONS: Record<number, string> = {
+  0: "UNKNOWN",
+  1: "CLIENT_INITIATED",
+  2: "DUPLICATE_IDENTITY",
+  3: "SERVER_SHUTDOWN",
+  4: "PARTICIPANT_REMOVED",
+  5: "ROOM_DELETED",
+  6: "STATE_MISMATCH",
+  7: "JOIN_FAILURE",
+  8: "MIGRATION",
+  9: "SIGNAL_CLOSE",
+  10: "ROOM_CLOSED",
+  11: "USER_UNAVAILABLE",
+};
+
+/** Reasons that end the call, so a transient-disconnect ladder must not chase them */
+const TERMINAL_DISCONNECT_REASONS = [1, 2, 4, 5, 6, 7, 10, 11];
+
+/** The same endings, by name, for a room that reports the reason as a string */
+const TERMINAL_DISCONNECT_NAMES =
+  /CLIENT_INITIATED|DUPLICATE_IDENTITY|PARTICIPANT_REMOVED|ROOM_DELETED|ROOM_CLOSED|STATE_MISMATCH|JOIN_FAILURE|USER_UNAVAILABLE/i;
+
+/**
+ * Run one marker cleanup on its own, so a store that throws cannot take the
+ * rest down with it
+ */
+const quiet = (fn: () => void) => {
+  try {
+    fn();
+  } catch {
+    /* the marker stays; the next leave tries again */
+  }
+};
 
 /**
  * Voice call state and controls
@@ -142,6 +178,11 @@ export class Voice {
     this.deafen = () => voiceSettings.deafen;
     this.microphone = () => voiceSettings.micOn && !voiceSettings.deafen;
 
+    // The icons, the admin UI and the reconnect pill read the controller back off
+    // the window, so they can see what the voice overlay shows without going
+    // through the component tree.
+    stoatVoiceAdminGlobals().__stoatVoice = this;
+
     const [video, setVideo] = createSignal(false);
     this.video = video;
     this.#setVideo = setVideo;
@@ -176,6 +217,9 @@ export class Voice {
     this.openModal = modals.openModal;
 
     this.screenShareTracks = new Set();
+
+    // The sound gate and the trace read the live room off the window
+    stoatVoiceAdminGlobals().__stoatRtc = this;
 
     // Setup settings listeners
     this.settingsListeners();
@@ -240,7 +284,68 @@ export class Voice {
   }
 
   async connect(channel: Channel, auth?: { url: string; token: string }) {
-    this.disconnect();
+    const globals = stoatVoiceAdminGlobals();
+    const viaLadder = !!globals.__stoatInternalRtc;
+    globals.__stoatRtc = this;
+
+    // A deep-filter chain takes a moment to warm up, and the mic is still hot
+    // while it does, so give it a head start before the room is torn down. The
+    // race keeps a prepare that never resolves from hanging the connect.
+    await (async () => {
+      try {
+        const noise = globals.__stoatNoise;
+        if (this.#settings.noiseSupression === "dfn" && noise?.prepare) {
+          await Promise.race([
+            noise.prepare?.(noise.ctx?.() ?? undefined, true),
+            new Promise<null>((resolve) => {
+              setTimeout(resolve, 1500);
+            }),
+          ]);
+        }
+      } catch {
+        /* a broken noise chain is not worth blocking the connect over */
+      }
+    })();
+
+    // Remember which channels the member left, so a stale `UserVoiceStateUpdate`
+    // for a channel they left seconds ago can be told from a real one, and stamp
+    // when they joined each of them
+    (() => {
+      try {
+        const current = this.channel();
+        const from = current?.id ?? null;
+        const to = channel?.id ?? null;
+        const leftAt = globals.__stoatLeftAt ?? (globals.__stoatLeftAt = {});
+        const now = Date.now();
+        for (const key in leftAt) {
+          if (now - leftAt[key] > 12000) delete leftAt[key];
+        }
+        if (to) delete leftAt[to];
+        if (from && to !== from) leftAt[from] = now;
+        if (to) {
+          const joinedAt = (globals.__stoatJoinedAt ??= {});
+          joinedAt[to] = now;
+        }
+        globals.__stoatTrace?.("connect", { from, to });
+      } catch {
+        /* nothing to record */
+      }
+    })();
+
+    (() => {
+      if (viaLadder) {
+        globals.__stoatInternalRtc = (globals.__stoatInternalRtc ?? 0) + 1;
+      }
+      globals.__stoatSwitching = 1;
+      try {
+        this.disconnect();
+      } finally {
+        globals.__stoatSwitching = 0;
+        if (viaLadder) {
+          globals.__stoatInternalRtc = (globals.__stoatInternalRtc ?? 0) - 1;
+        }
+      }
+    })();
 
     this.device.setWakeLocked();
 
@@ -279,6 +384,10 @@ export class Voice {
       { room: () => room, onlySubscribed: false },
     );
 
+    // The effect below may not have flushed when a fast second join reads the
+    // ownership guard, so stamp the owner synchronously, before it is queued
+    globals.__stoatRoomOwner = room;
+
     batch(() => {
       this.#setRoom(room);
       this.#setChannel(channel);
@@ -288,9 +397,56 @@ export class Voice {
     });
 
     room.addListener("connected", () => {
+      globals.__stoatJoinBlip = 0;
+      globals.__stoatVoiceCtx = null;
+      // a ready mic does not need a warm-up wait; an unavailable one does
+      globals.__stoatNoiseReadyAt =
+        this.speakingPermission &&
+        this.#settings.micOn &&
+        !this.#settings.deafen &&
+        this.keysAllowMic()
+          ? 0
+          : Date.now();
+      if (globals.__stoatJoinBlipT) clearTimeout(globals.__stoatJoinBlipT);
       this.#setState("CONNECTED");
+      globals.__stoatConnectRetry = (globals.__stoatConnectRetry ?? 0) + 1;
+      (() => {
+        try {
+          const cid = channel?.id ?? null;
+          if (cid) {
+            sessionStorage.setItem(
+              "stoat-voice-rejoin",
+              JSON.stringify({ channel: cid, at: Date.now() }),
+            );
+            globals.__stoatStampRejoin?.(cid);
+            globals.__stoatTrace?.("connected", { channel: cid });
+            globals.__stoatOnVoiceConnected?.(cid);
+          }
+          setTimeout(() => globals.__stoatTraceUpload?.("connected"), 3000);
+        } catch {
+          /* nothing to record */
+        }
+      })();
+      setTimeout(() => globals.__stoatReportDeafen?.(5), 600);
+      setTimeout(() => globals.__stoatReportDeafen?.(3), 2500);
       // through the mic queue, so muting while the mic is still starting sticks
       this.syncMicrophone();
+      globals.__stoatMicBusy?.();
+      // the blip rides the mic switch instead of the join, and only the first
+      // one does: a channel switch must not blip twice
+      if (!globals.__stoatJoinBlip) {
+        globals.__stoatJoinBlip = 1;
+        if (globals.__stoatJoinBlipT) clearTimeout(globals.__stoatJoinBlipT);
+        const blip = () => {
+          try {
+            this.sound.playSound("userJoinVoice");
+          } catch {
+            /* the soundboard threw */
+          }
+        };
+        if (globals.__stoatJoinSound) globals.__stoatJoinSound(blip, 3000);
+        else setTimeout(blip, 80);
+      }
       for (const p of room.remoteParticipants.values()) {
         const screenShareTrack = p.getTrackPublication(
           Track.Source.ScreenShare,
@@ -299,10 +455,53 @@ export class Voice {
           this.screenShareTracks.add(screenShareTrack.trackSid);
         }
       }
-      this.sound.playSound("userJoinVoice");
     });
 
-    room.addListener("disconnected", () => this.#setState("DISCONNECTED"));
+    room.addListener("disconnected", (reason) => {
+      this.#setState("DISCONNECTED");
+      const globals = stoatVoiceAdminGlobals();
+      try {
+        const rs = String(reason);
+        const cid = channel?.id ?? null;
+        const ring =
+          globals.__stoatDisconnects ?? (globals.__stoatDisconnects = []);
+        ring.push({ t: Date.now(), reason: rs, channel: cid });
+        if (ring.length > 20) ring.shift();
+        globals.__stoatTrace?.("disconnected", { reason: rs, channel: cid });
+        console.warn("stoat-rtc: disconnected (" + rs + ")");
+        if (/DUPLICATE_IDENTITY/i.test(rs) || Number(rs) === 2) {
+          globals.__voiceAdminUI?.notice?.(
+            "Voice disconnected",
+            "Your account joined the call from another session (browser or desktop app), so this one was replaced.",
+          );
+        }
+        if (globals.__stoatAutoReconnect === false) return;
+        const rn = Number(rs);
+        const reasonName = DISCONNECT_REASONS[rn];
+        if (reasonName && !rs.startsWith(reasonName)) {
+          console.warn(
+            "stoat-rtc: disconnect reason " + rn + " (" + reasonName + ")",
+          );
+        }
+        if (
+          TERMINAL_DISCONNECT_REASONS.includes(rn) ||
+          TERMINAL_DISCONNECT_NAMES.test(rs)
+        ) {
+          console.warn(
+            "stoat-rtc: not reconnecting (" + (reasonName || rs) + ")",
+          );
+          return;
+        }
+        // a transient one: let the ladder reconnect, or reconnect straight away
+        if (globals.__stoatConnectWithRetry) {
+          globals.__stoatConnectWithRetry(channel, "reconnect");
+        } else {
+          this.connect(channel);
+        }
+      } catch {
+        /* nothing to record */
+      }
+    });
 
     room.addListener("localTrackPublished", (pub) => {
       if (pub.audioTrack && pub.audioTrack.source === Track.Source.Microphone) {
@@ -347,7 +546,10 @@ export class Voice {
     // Another connect() or disconnect() may run while this one is waiting,
     // e.g. when quickly switching channels. Stop as soon as this room is no
     // longer the current one, so it can't stay connected in the background.
-    const isCurrent = () => this.room() === room;
+    // The stamped owner accepts as well as the signal, so the guard does not
+    // depend on when the deferred effect happens to flush.
+    const isCurrent = () =>
+      globals.__stoatRoomOwner === room || this.room() === room;
 
     // Gather latency
     const selected = await Promise.any(
@@ -375,6 +577,33 @@ export class Voice {
   }
 
   disconnect() {
+    const globals = stoatVoiceAdminGlobals();
+    globals.__stoatCallGen = (globals.__stoatCallGen ?? 0) + 1;
+    globals.__stoatNoiseIdle?.();
+    try {
+      // a user leave clears the reload and share-resume markers; an internal
+      // (ladder or switch) disconnect keeps them
+      if (!globals.__stoatInternalRtc) {
+        quiet(() => globals.__stoatCallLockRelease?.());
+        quiet(() => sessionStorage.removeItem("stoat-voice-rejoin"));
+        quiet(() => localStorage.removeItem("stoat-voice-rejoin-persist"));
+        quiet(() => sessionStorage.removeItem("stoat-voice-rejoin-nav"));
+        quiet(() => {
+          if (globals.__stoatSwitching || globals.__stoatPageLeaving) return;
+          if (globals.__stoatShareResumeClear) {
+            globals.__stoatShareResumeClear();
+          } else {
+            localStorage.removeItem("stoat-screen-resume");
+          }
+        });
+        quiet(() => {
+          globals.__stoatConnectRetry = (globals.__stoatConnectRetry ?? 0) + 1;
+          globals.__stoatRejoinPillHide?.();
+        });
+      }
+    } catch {
+      /* a broken marker store is not worth the leave */
+    }
     this.device.releaseWakeLock();
     clearTimeout(this.#pushToTalkTimer);
     this.#setPushToTalkActive(false);
@@ -396,22 +625,47 @@ export class Voice {
 
       this.screenShareTracks = new Set();
 
-      this.sound.playSound("userLeaveVoice");
+      // a channel switch calls disconnect() from connect(): the leave sound
+      // would play under the new channel's join sound and get chopped by the
+      // mic opening
+      if (!globals.__stoatSwitching) this.sound.playSound("userLeaveVoice");
     } catch (e) {
       this.onErr(e);
     }
   }
 
   async toggleDeafen(fromMute?: boolean) {
+    const globals = stoatVoiceAdminGlobals();
     if (!this.room()) return this.onErr("invalid state");
 
     this.#settings.deafen = !this.#settings.deafen;
     if (fromMute) this.#settings.micOn = true;
-    this.sound.playSound(this.#settings.deafen ? "deafen" : "undeafen");
+    globals.__stoatMicBusy?.();
+    globals.__stoatTrace?.("toggle:deafen", {
+      deafen: this.#settings.deafen,
+      micOn: this.#settings.micOn,
+    });
+    setTimeout(() => globals.__stoatTraceUpload?.("toggle"), 600);
+    setTimeout(() => globals.__stoatReportDeafen?.(3), 50);
+    // bound before the wait, so a second flip inside the wait window does not
+    // rewrite what the queued blip plays
+    const label = this.#settings.deafen ? "deafen" : "undeafen";
+    if (globals.__stoatSound) {
+      globals.__stoatSound(() => {
+        try {
+          this.sound.playSound(label);
+        } catch {
+          /* the soundboard threw */
+        }
+      });
+    } else {
+      this.sound.playSound(label);
+    }
     await this.syncMicrophone();
   }
 
   async toggleMute() {
+    const globals = stoatVoiceAdminGlobals();
     if (this.#settings.deafen) {
       return this.toggleDeafen(true);
     }
@@ -420,7 +674,24 @@ export class Voice {
     // flip the saved state and let the mic queue catch up, so a toggle right
     // after letting go of a key can't read a mic that's still changing
     this.#settings.micOn = !this.#settings.micOn;
-    this.sound.playSound(this.#settings.micOn ? "unmute" : "mute");
+    globals.__stoatMicBusy?.();
+    globals.__stoatTrace?.("toggle:mute", { micOn: this.#settings.micOn });
+    setTimeout(() => globals.__stoatTraceUpload?.("toggle"), 600);
+    setTimeout(() => globals.__stoatReportDeafen?.(3), 50);
+    // bound before the wait, so a second flip inside the wait window does not
+    // rewrite what the queued blip plays
+    const label = this.#settings.micOn ? "unmute" : "mute";
+    if (globals.__stoatSound) {
+      globals.__stoatSound(() => {
+        try {
+          this.sound.playSound(label);
+        } catch {
+          /* the soundboard threw */
+        }
+      });
+    } else {
+      this.sound.playSound(label);
+    }
     await this.syncMicrophone();
   }
 
@@ -453,16 +724,20 @@ export class Voice {
    * @param held Whether it's held
    */
   setPushToTalk(held: boolean) {
+    const globals = stoatVoiceAdminGlobals();
     clearTimeout(this.#pushToTalkTimer);
 
+    // report after the flip, so is_publishing follows the held key
     if (held) {
       if (!this.pushToTalk()) return;
       this.#setPushToTalkActive(true);
+      setTimeout(() => globals.__stoatReportDeafen?.(3), 50);
       this.syncMicrophone();
     } else if (this.pushToTalkActive()) {
       // short delay so the end of what you said doesn't get cut off
       this.#pushToTalkTimer = setTimeout(() => {
         this.#setPushToTalkActive(false);
+        setTimeout(() => globals.__stoatReportDeafen?.(3), 50);
         this.syncMicrophone();
       }, this.#settings.pushToTalkReleaseDelay ?? 200);
     }
@@ -473,10 +748,12 @@ export class Voice {
    * @param held Whether it's held
    */
   setPushToMute(held: boolean) {
+    const globals = stoatVoiceAdminGlobals();
     if (held && this.pushToTalk()) return;
     if (this.pushToMuteActive() === held) return;
 
     this.#setPushToMuteActive(held);
+    setTimeout(() => globals.__stoatReportDeafen?.(3), 50);
     this.syncMicrophone();
   }
 
@@ -485,21 +762,35 @@ export class Voice {
    * without touching the saved mic state
    */
   private syncMicrophone() {
+    const globals = stoatVoiceAdminGlobals();
     return (this.#micSync = this.#micSync
       .then(async () => {
         const room = this.room();
         if (!room || this.state() !== "CONNECTED" || !this.speakingPermission)
           return;
 
+        // a publish-denied channel (AFK) still forces the mic target off
+        const canPublish = globals.__stoatCanPublish;
         const enabled =
-          this.#settings.micOn && !this.#settings.deafen && this.keysAllowMic();
+          canPublish && !canPublish()
+            ? false
+            : this.#settings.micOn &&
+              !this.#settings.deafen &&
+              this.keysAllowMic();
 
         if (room.localParticipant.isMicrophoneEnabled !== enabled) {
           try {
-            await room.localParticipant.setMicrophoneEnabled(enabled);
+            globals.__stoatMicBusy?.();
+            await room.localParticipant.setMicrophoneEnabled(
+              globals.__stoatMicMark
+                ? globals.__stoatMicMark(enabled)
+                : enabled,
+            );
+            globals.__stoatMicBusy?.();
           } catch (e) {
-            // couldn't turn it on (e.g. no permission), so show it muted and
-            // let the next click try again
+            // re-stamp it on the way out, so a rejected publish still lets the
+            // blip through, and show it muted so the next click tries again
+            globals.__stoatMicBusy?.();
             if (enabled) this.#settings.micOn = false;
             throw e;
           }

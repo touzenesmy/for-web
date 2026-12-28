@@ -7,7 +7,6 @@ import {
   useIsSpeaking,
   useTrackRefContext,
   useTracks,
-  VideoTrack,
 } from "solid-livekit-components";
 
 import { Track } from "livekit-client";
@@ -15,6 +14,7 @@ import { styled } from "styled-system/jsx";
 
 import { useUser } from "@revolt/markdown/users";
 import { useVoice } from "@revolt/rtc";
+import { RoomVideoTrack } from "@revolt/rtc/components/RoomVideoTrack";
 import { Avatar } from "@revolt/ui/components/design";
 import { Row } from "@revolt/ui/components/layout";
 import { Symbol } from "@revolt/ui/components/utils/Symbol";
@@ -95,7 +95,7 @@ function MiniVideo() {
   const track = useTrackRefContext();
 
   return (
-    <VideoTrack
+    <RoomVideoTrack
       style={{
         position: "absolute",
         top: 0,
