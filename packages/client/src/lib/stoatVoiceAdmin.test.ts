@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * The foundation installer over injected globals, an injected document, timers,
- * href, stamp and build id: the forty-three globals it publishes and the module
+ * href, stamp and build id: the forty-four globals it publishes and the module
  * handles it hands back, the guard that leaves a first installer alone, the boot
  * entry, the build stamp landing after it and the embedded build id winning over
  * the resolved one, the 4 s boot upload, the stale service-worker check's single
@@ -18,6 +18,7 @@ import type {
 } from "./stoatVoiceAdmin";
 import { createStoatVoiceAdminInstaller } from "./stoatVoiceAdmin";
 import type {
+  StoatSidebarFlags,
   StoatTraceEntry,
   StoatVoiceAdminGlobals,
   StoatVoiceAdminStorage,
@@ -49,7 +50,7 @@ interface PostedPayload {
   entries: StoatTraceEntry[];
 }
 
-/** The forty-three globals the installer publishes */
+/** The forty-four globals the installer publishes */
 const PUBLISHED = [
   "__stoatTrace",
   "__stoatTraceUpload",
@@ -80,6 +81,7 @@ const PUBLISHED = [
   "__stoatSelfFlag",
   "__stoatServerId",
   "__stoatSelfId",
+  "__stoatSidebarFlags",
   "__stoatRosterResync",
   "__stoatMoved",
   "__stoatToast",
@@ -187,12 +189,12 @@ afterEach(() => {
 });
 
 describe("the installer", () => {
-  test("install() publishes the forty-three globals and hands the modules back", () => {
+  test("install() publishes the forty-four globals and hands the modules back", () => {
     const { globals, installer } = createHarness();
 
     expect(installer.install()).toBe(true);
 
-    expect(PUBLISHED).toHaveLength(43);
+    expect(PUBLISHED).toHaveLength(44);
     for (const name of PUBLISHED) {
       expect(globals[name]).toBeDefined();
     }
@@ -202,6 +204,8 @@ describe("the installer", () => {
     expect(installer.watch()).not.toBeNull();
     expect(installer.afk()).not.toBeNull();
     expect(installer.flags()).not.toBeNull();
+    expect(installer.sidebarFlags()).not.toBeNull();
+    expect(installer.sidebarFlags()?.flags).toBe(globals.__stoatSidebarFlags);
     expect(installer.republish()).not.toBeNull();
     expect(installer.resync()).not.toBeNull();
     expect(installer.toast()).not.toBeNull();
@@ -409,6 +413,7 @@ describe("the installer", () => {
     expect(globals.__stoatSelfFlag).toBeUndefined();
     expect(globals.__stoatServerId).toBeUndefined();
     expect(globals.__stoatSelfId).toBeUndefined();
+    expect(globals.__stoatSidebarFlags).toBeUndefined();
     expect(globals.__stoatRosterResync).toBeUndefined();
     expect(globals.__stoatMoved).toBeUndefined();
     expect(globals.__stoatToast).toBeUndefined();
@@ -429,6 +434,7 @@ describe("the installer", () => {
     expect(installer.watch()).toBeNull();
     expect(installer.afk()).toBeNull();
     expect(installer.flags()).toBeNull();
+    expect(installer.sidebarFlags()).toBeNull();
     expect(installer.republish()).toBeNull();
     expect(installer.resync()).toBeNull();
     expect(installer.toast()).toBeNull();
@@ -496,6 +502,11 @@ describe("the installer", () => {
     globals.__stoatWatch = foreignWatch;
     const foreignUi: StoatVoiceAdminUi = { notice: () => undefined };
     globals.__voiceAdminUI = foreignUi;
+    const foreignFlags: (userId: string) => StoatSidebarFlags = () => ({
+      camera: true,
+      screenshare: true,
+    });
+    globals.__stoatSidebarFlags = foreignFlags;
 
     installer.dispose();
 
@@ -503,6 +514,7 @@ describe("the installer", () => {
     expect(globals.__stoatSound).toBeUndefined();
     expect(globals.__stoatWatch).toBe(foreignWatch);
     expect(globals.__voiceAdminUI).toBe(foreignUi);
+    expect(globals.__stoatSidebarFlags).toBe(foreignFlags);
   });
 });
 
@@ -517,6 +529,7 @@ describe("the import-time install", () => {
     expect(typeof g.__stoatVoiceTraceDump).toBe("function");
     expect(g.__voiceAdmin).not.toBeNull();
     expect(typeof g.__stoatSound).toBe("function");
+    expect(typeof g.__stoatSidebarFlags).toBe("function");
     expect(typeof g.__voiceAdminUI?.notice).toBe("function");
   });
 
