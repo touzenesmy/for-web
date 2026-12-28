@@ -27,6 +27,13 @@
  * two views they read: the window's `native.update.relaunchInfo()` and the window
  * itself, which the rejoin paths attach their listeners to.
  *
+ * The screen-share resume adds the three the share paths publish —
+ * `__stoatShareResumeClear`, `__stoatShareRemember` and `__stoatOnVoiceConnected` —
+ * and the four values it reads and writes: `__stoatShareResume`, `__stoatDisplayCapture`,
+ * `__stoatVoiceStore` and `native.screenPickerResume()`, with the three `StoatRtcView`
+ * members the share reads (`screenshare()`, `toggleScreenshare()` and
+ * `getEnabledScreenShareQualities()`).
+ *
  * One module owns the names so every ported module can import the view instead
  * of each merging its own fields into the `Window` interface the way
  * `stoatPopout.ts` does.
@@ -103,6 +110,13 @@ export interface StoatRtcView {
   /** `transmitting()`: the microphone the user's own preference says is on, and the
    * permission says may go out */
   transmitting?: () => unknown;
+  /** `screenshare()`: whether a screen share is up */
+  screenshare?: () => unknown;
+  /** `toggleScreenshare()`: start or stop the share, which the resume path calls */
+  toggleScreenshare?: () => unknown;
+  /** `getEnabledScreenShareQualities()`: the qualities the picker offers, keyed by
+   * the name the marker carries */
+  getEnabledScreenShareQualities?: () => unknown;
   /** `window.__stoatRtc.connect(channel, auth)`: connect to a channel. The
    * controller is the only implementation, so both parameters mirror its own
    * `connect` */
@@ -447,9 +461,59 @@ export interface StoatActivityWindowView {
  * relaunched to apply an update */
 export interface StoatNativeView {
   systemIdle?: () => unknown;
+  /** `screenPickerResume(hint)`: ask the shell to re-open the picker at a source it
+   * still remembers, or `null` to drop the hint. The resume path sends the four
+   * fields the picker needs and awaits whatever comes back */
+  screenPickerResume?:
+    | ((
+        hint: {
+          id: string;
+          name: string;
+          isFullScreen: boolean;
+          audio: boolean;
+        } | null,
+      ) => unknown)
+    | null;
   update?: {
     relaunchInfo?: () => unknown;
   } | null;
+}
+
+/** A source a share can resume from: the picker's own entry, which carries the
+ * source id, the display name and whether it is the whole screen or one window.
+ * `unknown` because the picker's entry and a remembered marker both satisfy it,
+ * so the module never has to import the picker's type */
+export interface StoatShareSourceView {
+  id?: unknown;
+  name?: unknown;
+  isFullScreen?: unknown;
+}
+
+/** `localStorage["stoat-screen-resume"]`: the share that was up while connected,
+ * which is what a call that comes back offers to resume. All the values are
+ * strings or booleans because the marker survives a JSON round trip through
+ * `localStorage` */
+export interface StoatShareResumeRecord {
+  channel: string;
+  server: string;
+  user: string;
+  at: number;
+  sourceId: string;
+  sourceName: string;
+  isFullScreen: boolean;
+  audio: boolean;
+  quality: string;
+  active: boolean;
+}
+
+/** `window.__stoatDisplayCapture`: what the last `getDisplayMedia()` resolved to,
+ * which is where the track id and label the resume path falls back to come from */
+export interface StoatDisplayCapture {
+  sourceId: string;
+  sourceName: string;
+  isFullScreen: boolean;
+  audio: boolean;
+  at: number;
 }
 
 /** The globals the ported modules read and write, `window` in production */
@@ -500,6 +564,23 @@ export interface StoatVoiceAdminGlobals {
   __stoatReportDeafen?: StoatReportDeafen | null;
   __stoatConnectWithRetry?: StoatConnectWithRetry | null;
   __stoatShareResumeClear?: (() => void) | null;
+  /** `window.__stoatShareRemember(source, quality, audio)`: the share button's own
+   * call, which remembers the source so the resume prompt can offer it back */
+  __stoatShareRemember?:
+    | ((
+        source: StoatShareSourceView,
+        quality: string,
+        audio: boolean,
+      ) => StoatShareResumeRecord | null)
+    | null;
+  /** `window.__stoatShareResume`: the quality the last resume asked for, which the
+   * share button reads once the share is up */
+  __stoatShareResume?: { quality: string; audio: boolean } | null;
+  /** `window.__stoatDisplayCapture`: the last `getDisplayMedia()` result */
+  __stoatDisplayCapture?: StoatDisplayCapture | null;
+  /** `window.__stoatVoiceStore`: the reactive voice store, which the share reads its
+   * quality out of and the resume path writes it back into */
+  __stoatVoiceStore?: { screenShareQuality?: unknown } | null;
   __stoatCallLockRelease?: (() => void) | null;
   __stoatNoiseIdle?: (() => void) | null;
   __stoatMicBusy?: (() => void) | null;

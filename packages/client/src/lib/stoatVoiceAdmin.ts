@@ -18,8 +18,10 @@
  * the activity report and its two debug readers (`__stoatReportActivity`, `__stoatAfk`) and
  * the deafen report (`__stoatReportDeafen`), the cross-tab call lock's release
  * (`__stoatCallLockRelease`), the stamp (`__stoatStampRejoin`), the cancel
- * (`__stoatCancelReconnect`) and the ladder (`__stoatConnectWithRetry`), then booting the ring
- * with a `boot` entry and one upload. The republish watcher publishes nothing:
+ * (`__stoatCancelReconnect`), the ladder (`__stoatConnectWithRetry`) and the
+ * screen-share resume's three (`__stoatShareResumeClear`, `__stoatShareRemember`,
+ * `__stoatOnVoiceConnected`), then booting the ring with a `boot` entry and one upload. The
+ * republish watcher publishes nothing:
  * it reads `__stoatCanPublish`, `__stoatRtc` and `__stoatTrace` and asks
  * `syncMicrophone()`, all of which the earlier modules already published.
  * This is the same wiring as a factory: one mount is one instance of each module,
@@ -45,13 +47,14 @@
  *   - the patch read the call state off its own locals; the installer builds the RTC
  *     state readers once and hands them to the activity sampler as its `inCall()` and
  *     `channelId()`, so `deps.rtcState` injects them
- *   - the patch built the call lock, the markers, the ladder and the stale self pass inline in
- *     the one pass, sharing its own locals; the installer builds the four as modules in the
- *     same order and shares one instance of each: the markers, the lock, the RTC state and the
- *     pill go into the ladder and the ghost, so a test can inject each of the four through
- *     `deps.callLock`, `deps.markers`, `deps.ladder` and `deps.ghost`
+ *   - the patch built the call lock, the markers, the ladder, the stale self pass and the
+ *     screen-share resume inline in the one pass, sharing its own locals; the installer builds
+ *     the five as modules in the same order and shares one instance of each: the markers, the
+ *     lock, the RTC state and the pill go into the ladder, the ghost and the share resume, so a
+ *     test can inject each of the five through `deps.callLock`, `deps.markers`, `deps.ladder`,
+ *     `deps.ghost` and `deps.shareResume`
  *   - the markers have no `dispose()`: they only read and write stores, so there is nothing to
- *     unwind, and `dispose()` disposes the other three
+ *     unwind, and `dispose()` disposes the other four
  */
 
 import { collectBuildStamp } from "./diagnostics";
@@ -92,6 +95,11 @@ import type {
   StoatServerRepublishDeps,
 } from "./stoatServerRepublish";
 import { createStoatServerRepublish } from "./stoatServerRepublish";
+import type {
+  StoatShareResume,
+  StoatShareResumeDeps,
+} from "./stoatShareResume";
+import { createStoatShareResume } from "./stoatShareResume";
 import type { StoatSoundGate, StoatSoundGateDeps } from "./stoatSoundGate";
 import { createStoatSoundGate } from "./stoatSoundGate";
 import type { StoatToast, StoatToastDeps } from "./stoatToast";
@@ -165,6 +173,8 @@ export interface StoatVoiceAdminDeps {
   ladder?: StoatRejoinLadderDeps;
   /** The deps of the stale self pass */
   ghost?: StoatSelfGhostDeps;
+  /** The deps of the one-click screen-share resume */
+  shareResume?: StoatShareResumeDeps;
   /** The build stamp; `collectBuildStamp()` by default */
   stamp?: () => Promise<string>;
   /** `location.href`, for the boot entry */
@@ -190,6 +200,7 @@ export interface StoatVoiceAdminInstaller {
   callLock(): StoatCallLock | null;
   ladder(): StoatRejoinLadder | null;
   ghost(): StoatSelfGhost | null;
+  shareResume(): StoatShareResume | null;
   admin(): StoatVoiceAdminCore | null;
   /** Unwind: every module, the boot upload, then the published globals */
   dispose(): void;
@@ -229,6 +240,7 @@ export function createStoatVoiceAdminInstaller(
   let callLockRef: StoatCallLock | null = null;
   let ladderRef: StoatRejoinLadder | null = null;
   let ghostRef: StoatSelfGhost | null = null;
+  let shareResumeRef: StoatShareResume | null = null;
   let bootTimer: StoatVoiceAdminTimerHandle | null = null;
   let buildStamp: string | null = null;
 
@@ -323,6 +335,15 @@ export function createStoatVoiceAdminInstaller(
       pill,
       ...deps?.ghost,
     });
+    const shareResume = createStoatShareResume({
+      globals,
+      document: doc,
+      timers,
+      inCall: rtc.inCall,
+      channelId: rtc.channelId,
+      lock: callLock,
+      ...deps?.shareResume,
+    });
     traceRef = trace;
     coreRef = core;
     dialogRef = dialog;
@@ -339,6 +360,7 @@ export function createStoatVoiceAdminInstaller(
     callLockRef = callLock;
     ladderRef = ladder;
     ghostRef = ghost;
+    shareResumeRef = shareResume;
 
     const g = globals();
     g.__stoatTrace = trace.push;
@@ -380,6 +402,9 @@ export function createStoatVoiceAdminInstaller(
     g.__stoatStampRejoin = markers.stampRejoin;
     g.__stoatCancelReconnect = ladder.cancel;
     g.__stoatConnectWithRetry = ladder.withRetry;
+    g.__stoatShareResumeClear = shareResume.clearWithHint;
+    g.__stoatShareRemember = shareResume.remember;
+    g.__stoatOnVoiceConnected = shareResume.onVoiceConnected;
 
     trace.hydrate();
     trace.push("boot", { build: buildStamp, href: href() });
@@ -425,6 +450,8 @@ export function createStoatVoiceAdminInstaller(
     ladderRef = null;
     const ghost = ghostRef;
     ghostRef = null;
+    const shareResume = shareResumeRef;
+    shareResumeRef = null;
     const boot = bootTimer;
     bootTimer = null;
     if (boot !== null) timers.clearTimeout(boot);
@@ -442,6 +469,7 @@ export function createStoatVoiceAdminInstaller(
     callLock?.dispose();
     ladder?.dispose();
     ghost?.dispose();
+    shareResume?.dispose();
 
     const g = globals();
     if (trace) {
@@ -513,6 +541,14 @@ export function createStoatVoiceAdminInstaller(
       delete g.__stoatCancelReconnect;
     if (ladder && g.__stoatConnectWithRetry === ladder.withRetry)
       delete g.__stoatConnectWithRetry;
+    if (shareResume) {
+      if (g.__stoatShareResumeClear === shareResume.clearWithHint)
+        delete g.__stoatShareResumeClear;
+      if (g.__stoatShareRemember === shareResume.remember)
+        delete g.__stoatShareRemember;
+      if (g.__stoatOnVoiceConnected === shareResume.onVoiceConnected)
+        delete g.__stoatOnVoiceConnected;
+    }
   }
 
   return {
@@ -531,6 +567,7 @@ export function createStoatVoiceAdminInstaller(
     callLock: () => callLockRef,
     ladder: () => ladderRef,
     ghost: () => ghostRef,
+    shareResume: () => shareResumeRef,
     admin: () => coreRef,
     dispose,
   };
