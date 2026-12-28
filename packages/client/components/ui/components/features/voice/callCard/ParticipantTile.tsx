@@ -5,7 +5,6 @@ import {
   useIsMuted,
   useIsSpeaking,
   useTrackRefContext,
-  VideoTrack,
 } from "solid-livekit-components";
 
 import { Track } from "livekit-client";
@@ -15,6 +14,7 @@ import { styled } from "styled-system/jsx";
 import { UserContextMenu } from "@revolt/app";
 import { useUser } from "@revolt/markdown/users";
 import { useVoice } from "@revolt/rtc";
+import { RoomVideoTrack } from "@revolt/rtc/components/RoomVideoTrack";
 import { useState } from "@revolt/state";
 import { Avatar } from "@revolt/ui/components/design";
 import { Row } from "@revolt/ui/components/layout";
@@ -126,7 +126,7 @@ export function ParticipantTile(props: TileProps) {
             </AvatarOnly>
           }
         >
-          <VideoTrack
+          <RoomVideoTrack
             style={{
               "grid-area": "1/1",
               "object-fit": "contain",

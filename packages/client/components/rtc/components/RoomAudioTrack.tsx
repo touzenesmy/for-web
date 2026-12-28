@@ -7,10 +7,12 @@
  *
  * Ported from
  * `packages/solid-livekit-components/src/components/participant/AudioTrack.tsx`
- * with three deviations: the submodule-internal imports become imports from the
- * `solid-livekit-components` package, the component and its props carry the
- * `Room` prefix, and the boosted gain connects through the playback limiter the
- * patch publishes on `window.__stoatPlayback`, falling back to a plain
+ * with four deviations: the submodule-internal imports become imports from the
+ * `solid-livekit-components` package, the track hook comes from the local
+ * `useStoatMediaTrack` copy so the audio path gets the same hoisted
+ * local-participant capture, the component and its props carry the `Room`
+ * prefix, and the boosted gain connects through the playback limiter the patch
+ * publishes on `window.__stoatPlayback`, falling back to a plain
  * `connect(destination)` when nothing published it.
  */
 
@@ -23,8 +25,9 @@ import type { JSX } from "solid-js/jsx-runtime";
 import {
   useEnsureTrackRef,
   useMediaDeviceSelect,
-  useMediaTrackBySourceOrName,
 } from "solid-livekit-components";
+
+import { useStoatMediaTrack } from "../useStoatMediaTrack";
 
 /** @public */
 export interface RoomAudioTrackProps extends JSX.AudioHTMLAttributes<HTMLAudioElement> {
@@ -82,11 +85,13 @@ export function RoomAudioTrack(props: RoomAudioTrackProps) {
 
   let mediaEl: HTMLAudioElement | undefined;
 
-  const { elementProps, isSubscribed, track, publication } =
-    useMediaTrackBySourceOrName(trackReference, {
+  const { elementProps, isSubscribed, track, publication } = useStoatMediaTrack(
+    trackReference,
+    {
       element: () => mediaEl,
       props: remote,
-    });
+    },
+  );
 
   createEffect(() => {
     local.onSubscriptionStatusChanged?.(!!isSubscribed());

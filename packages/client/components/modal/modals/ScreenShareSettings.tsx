@@ -1,10 +1,10 @@
 import { Trans, useLingui } from "@lingui/solid/macro";
 import { createFormControl, createFormGroup } from "solid-forms";
 
+import { RoomVideoTrack } from "@revolt/rtc/components/RoomVideoTrack";
 import { useState } from "@revolt/state";
 import { ScreenShareQualityName } from "@revolt/state/stores/Voice";
 import { Column, Dialog, DialogProps, Form2 } from "@revolt/ui";
-import { VideoTrack } from "solid-livekit-components";
 
 import { Show } from "solid-js";
 import { Modals } from "../types";
@@ -63,7 +63,7 @@ export function ScreenShareSettingsModal(
         },
       ]}
     >
-      <VideoTrack
+      <RoomVideoTrack
         trackRef={props.trackReference}
         style={{
           padding: "var(--gap-md)",

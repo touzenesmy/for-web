@@ -70,10 +70,10 @@ vi.mock("@lingui/solid/macro", () => ({
   Trans: (props: { children?: unknown }) => props.children,
 }));
 
-vi.mock("solid-livekit-components", async () => {
+vi.mock("@revolt/rtc/components/RoomVideoTrack", async () => {
   const { default: h } = await import("solid-js/h");
   return {
-    VideoTrack: () => h("div", { "data-probe": "video-track" }),
+    RoomVideoTrack: () => h("div", { "data-probe": "video-track" }),
   };
 });
 
