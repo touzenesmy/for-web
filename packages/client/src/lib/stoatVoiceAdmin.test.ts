@@ -2,10 +2,10 @@
  * @vitest-environment jsdom
  *
  * The foundation installer over injected globals, an injected document, timers,
- * href and stamp: the twelve globals it publishes and the module handles it hands
- * back, the guard that leaves a first installer alone, the boot entry and the build
- * stamp landing after it, the 4 s boot upload, what `dispose()` unwinds, and the
- * import-time self-install `index.tsx` relies on.
+ * href and stamp: the thirteen globals it publishes and the module handles it
+ * hands back, the guard that leaves a first installer alone, the boot entry and
+ * the build stamp landing after it, the 4 s boot upload, what `dispose()` unwinds,
+ * and the import-time self-install `index.tsx` relies on.
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -18,6 +18,7 @@ import type {
   StoatTraceEntry,
   StoatVoiceAdminGlobals,
   StoatVoiceAdminStorage,
+  StoatWatchView,
 } from "./stoatVoiceAdminGlobals";
 import type { StoatTraceRequestInit } from "./stoatVoiceTrace";
 
@@ -35,7 +36,7 @@ interface PostedPayload {
   entries: StoatTraceEntry[];
 }
 
-/** The twelve globals the installer publishes */
+/** The thirteen globals the installer publishes */
 const PUBLISHED = [
   "__stoatTrace",
   "__stoatTraceUpload",
@@ -49,6 +50,7 @@ const PUBLISHED = [
   "__stoatCanPublish",
   "__stoatSound",
   "__stoatJoinSound",
+  "__stoatWatch",
 ] as const;
 
 /** A key/value store that remembers what it was given */
@@ -91,6 +93,8 @@ const createHarness = (): Harness => {
       timers: {
         timeout: (fn, ms) => setTimeout(fn, ms),
         clearTimeout: (handle) => clearTimeout(handle),
+        interval: (fn, ms) => setInterval(fn, ms),
+        clearInterval: (handle) => clearInterval(handle),
       },
       href: () => "https://stoat.chat/app",
       stamp: () => Promise.resolve("stamp"),
@@ -122,7 +126,7 @@ afterEach(() => {
 });
 
 describe("the installer", () => {
-  test("install() publishes the twelve globals and hands the modules back", () => {
+  test("install() publishes the thirteen globals and hands the modules back", () => {
     const { globals, installer } = createHarness();
 
     expect(installer.install()).toBe(true);
@@ -133,6 +137,7 @@ describe("the installer", () => {
     expect(installer.trace()?.push).toBe(globals.__stoatTrace);
     expect(installer.pill()).not.toBeNull();
     expect(installer.gate()).not.toBeNull();
+    expect(installer.watch()).not.toBeNull();
     expect(installer.admin()).not.toBeNull();
   });
 
@@ -232,9 +237,11 @@ describe("the installer", () => {
     expect(globals.__stoatCanPublish).toBeUndefined();
     expect(globals.__stoatSound).toBeUndefined();
     expect(globals.__stoatJoinSound).toBeUndefined();
+    expect(globals.__stoatWatch).toBeUndefined();
     expect(installer.trace()).toBeNull();
     expect(installer.pill()).toBeNull();
     expect(installer.gate()).toBeNull();
+    expect(installer.watch()).toBeNull();
     expect(installer.admin()).toBeNull();
 
     advance(4000);
@@ -246,11 +253,38 @@ describe("the installer", () => {
     installer.install();
     const foreign: (value: boolean) => boolean = () => true;
     globals.__stoatMicMark = foreign;
+    const foreignWatch: StoatWatchView = {
+      enabled: true,
+      pins: new Set<string>(),
+      _room: null,
+      ok: () => true,
+      setEnabled: () => true,
+      info: () => ({}),
+      desired: () => true,
+      bind: () => undefined,
+      shareOf: () => null,
+      watchingUser: () => false,
+      audioWanted: () => true,
+      forgetDisabled: () => undefined,
+      shareBySid: () => null,
+      watch: () => undefined,
+      unwatch: () => undefined,
+      stopFor: () => false,
+      closeMenu: () => undefined,
+      openMenu: () => undefined,
+      shareTile: () => null,
+      decorate: () => undefined,
+      guardPub: () => undefined,
+      sweep: () => undefined,
+      tick: () => undefined,
+    };
+    globals.__stoatWatch = foreignWatch;
 
     installer.dispose();
 
     expect(globals.__stoatMicMark).toBe(foreign);
     expect(globals.__stoatSound).toBeUndefined();
+    expect(globals.__stoatWatch).toBe(foreignWatch);
   });
 });
 

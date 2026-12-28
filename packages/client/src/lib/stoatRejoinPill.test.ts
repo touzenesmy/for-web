@@ -35,6 +35,8 @@ const createHarness = (
       clearTimeout: () => {
         cleared.count++;
       },
+      interval: (fn, ms) => setInterval(fn, ms),
+      clearInterval: (handle) => clearTimeout(handle),
     },
   });
 

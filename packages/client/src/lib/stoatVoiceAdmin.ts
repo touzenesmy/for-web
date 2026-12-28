@@ -4,9 +4,10 @@
  * one page, publishing the trace readers (`__stoatTrace`, `__stoatTraceUpload`,
  * `__stoatVoiceTrace`, `__stoatVoiceTraceDump`, `__stoatVoiceTraceClear`), the
  * admin core (`__voiceAdmin`), the reconnect pill's hide
- * (`__stoatRejoinPillHide`) and the sound gate's five globals
+ * (`__stoatRejoinPillHide`), the sound gate's five globals
  * (`__stoatMicBusy`, `__stoatMicMark`, `__stoatCanPublish`, `__stoatSound`,
- * `__stoatJoinSound`), then booting the ring with a `boot` entry and one upload.
+ * `__stoatJoinSound`) and the watch controller (`__stoatWatch`), then booting the
+ * ring with a `boot` entry and one upload.
  * This is the same wiring as a factory: one mount is one instance of each module,
  * `install()` publishes them and `dispose()` unwinds exactly that instance.
  *
@@ -51,6 +52,8 @@ import {
 } from "./stoatVoiceAdminGlobals";
 import type { StoatVoiceTrace, StoatVoiceTraceDeps } from "./stoatVoiceTrace";
 import { createStoatVoiceTrace } from "./stoatVoiceTrace";
+import type { StoatWatch, StoatWatchDeps } from "./stoatWatch";
+import { createStoatWatch } from "./stoatWatch";
 
 /** How long after boot the ring is uploaded, ms */
 const BOOT_UPLOAD_MS = 4000;
@@ -73,6 +76,8 @@ export interface StoatVoiceAdminDeps {
   pill?: StoatRejoinPillDeps;
   /** The deps of the sound gate */
   gate?: StoatSoundGateDeps;
+  /** The deps of the watch controller */
+  watch?: StoatWatchDeps;
   /** The build stamp; `collectBuildStamp()` by default */
   stamp?: () => Promise<string>;
   /** `location.href`, for the boot entry */
@@ -87,6 +92,7 @@ export interface StoatVoiceAdminInstaller {
   trace(): StoatVoiceTrace | null;
   pill(): StoatRejoinPill | null;
   gate(): StoatSoundGate | null;
+  watch(): StoatWatch | null;
   admin(): StoatVoiceAdminCore | null;
   /** Unwind: every module, the boot upload, then the published globals */
   dispose(): void;
@@ -115,6 +121,7 @@ export function createStoatVoiceAdminInstaller(
   let dialogRef: StoatVoiceAdminDialog | null = null;
   let pillRef: StoatRejoinPill | null = null;
   let gateRef: StoatSoundGate | null = null;
+  let watchRef: StoatWatch | null = null;
   let bootTimer: StoatVoiceAdminTimerHandle | null = null;
   let buildStamp: string | null = null;
 
@@ -139,11 +146,18 @@ export function createStoatVoiceAdminInstaller(
       ...deps?.pill,
     });
     const gate = createStoatSoundGate({ globals, timers, ...deps?.gate });
+    const watch = createStoatWatch({
+      globals,
+      document: doc,
+      timers,
+      ...deps?.watch,
+    });
     traceRef = trace;
     coreRef = core;
     dialogRef = dialog;
     pillRef = pill;
     gateRef = gate;
+    watchRef = watch;
 
     const g = globals();
     g.__stoatTrace = trace.push;
@@ -158,6 +172,7 @@ export function createStoatVoiceAdminInstaller(
     g.__stoatCanPublish = gate.canPublish;
     g.__stoatSound = gate.sound;
     g.__stoatJoinSound = gate.joinSound;
+    g.__stoatWatch = watch.view;
 
     trace.hydrate();
     trace.push("boot", { build: buildStamp, href: href() });
@@ -181,6 +196,8 @@ export function createStoatVoiceAdminInstaller(
     pillRef = null;
     const gate = gateRef;
     gateRef = null;
+    const watch = watchRef;
+    watchRef = null;
     const boot = bootTimer;
     bootTimer = null;
     if (boot !== null) timers.clearTimeout(boot);
@@ -188,6 +205,7 @@ export function createStoatVoiceAdminInstaller(
     dialog?.dispose();
     pill?.dispose();
     gate?.dispose();
+    watch?.dispose();
 
     const g = globals();
     if (trace) {
@@ -209,6 +227,7 @@ export function createStoatVoiceAdminInstaller(
       if (g.__stoatSound === gate.sound) delete g.__stoatSound;
       if (g.__stoatJoinSound === gate.joinSound) delete g.__stoatJoinSound;
     }
+    if (watch && g.__stoatWatch === watch.view) delete g.__stoatWatch;
   }
 
   return {
@@ -216,6 +235,7 @@ export function createStoatVoiceAdminInstaller(
     trace: () => traceRef,
     pill: () => pillRef,
     gate: () => gateRef,
+    watch: () => watchRef,
     admin: () => coreRef,
     dispose,
   };

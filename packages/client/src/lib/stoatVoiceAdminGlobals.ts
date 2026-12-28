@@ -1,12 +1,13 @@
 /**
  * The shared window view for the voice-admin port, sliced out of the patch-web
  * `patch-voiceadmin.js` bundle patch: the globals the trace ring, the admin
- * core, the reconnect pill and the sound gate read and write, plus the three
- * self-exposures `components/rtc/state.tsx` and `src/lib/events/v1.ts`
- * publish — `window.__stoatRtc` and `window.__stoatVoice` (the `Voice`
- * controller) and `window.__stoatState` (the `Client`) — and the bookkeeping
- * the controller's own connect and disconnect paths keep: the room owner stamp,
- * the join blip one-shot, the disconnect ring and the cross-slice callbacks.
+ * core, the reconnect pill, the sound gate and the watch controller read and
+ * write, plus the three self-exposures `components/rtc/state.tsx` and
+ * `src/lib/events/v1.ts` publish — `window.__stoatRtc` and `window.__stoatVoice`
+ * (the `Voice` controller) and `window.__stoatState` (the `Client`) — and the
+ * bookkeeping the controller's own connect and disconnect paths keep: the room
+ * owner stamp, the join blip one-shot, the disconnect ring and the cross-slice
+ * callbacks.
  *
  * The event-dispatch deltas in `src/lib/events/v1.ts` read and write the move
  * dedupe (`__stoatMoveTo`), the follow-along callback (`__stoatMoved`) and the
@@ -31,6 +32,8 @@ export type StoatVoiceAdminTimerHandle = ReturnType<typeof setTimeout>;
 export interface StoatVoiceAdminTimers {
   timeout(fn: () => void, ms: number): StoatVoiceAdminTimerHandle;
   clearTimeout(handle: StoatVoiceAdminTimerHandle): void;
+  interval(fn: () => void, ms: number): StoatVoiceAdminTimerHandle;
+  clearInterval(handle: StoatVoiceAdminTimerHandle): void;
 }
 
 /** A key/value store: `sessionStorage` holds the trace ring, `localStorage` the auth */
@@ -49,9 +52,12 @@ export interface StoatTraceChannel {
   _id?: string;
 }
 
-/** The room the sound gate reads (`room()?.localParticipant`) */
+/** The room the sound gate and the watch controller read
+ * (`room()?.localParticipant`, `room()?.remoteParticipants`) */
 export interface StoatRoomView {
   localParticipant?: unknown;
+  remoteParticipants?: Map<string, StoatWatchParticipantView> | null;
+  on?(event: string, handler: () => void): void;
 }
 
 /** `window.__stoatRtc`: the `Voice` controller */
@@ -87,11 +93,108 @@ export interface StoatSidebarFlags {
   screenshare: boolean;
 }
 
-/** `window.__stoatWatch`: watch-on-demand, as the Stop watching entry reads it */
+/** `window.__stoatVoice`, as far as the watch controller reads it: the six
+ * members it asks the `Voice` controller for. Every member is optional because
+ * the controller publishes itself before it is wired up, and `ok()` is what
+ * checks that all six are there. The parameters are `unknown` because only the
+ * watch casts `__stoatVoice` to this view — nothing assigns one to the other */
+export interface StoatWatchVoiceView {
+  vidTracks?: () => unknown[];
+  focusId?: () => string | undefined;
+  focusTrack?: () => unknown;
+  trackId?: (track: unknown) => string;
+  isFocus?: (track: unknown) => boolean;
+  toggleFocus?: (track?: unknown) => unknown;
+}
+
+/** A remote participant, as the watch controller reads it */
+export interface StoatWatchParticipantView {
+  sid: string;
+  identity: string;
+  name?: string;
+  trackPublications: Map<string, StoatWatchPublicationView>;
+}
+
+/** A track publication, as the watch controller reads it */
+export interface StoatWatchPublicationView {
+  source: string;
+  trackSid?: string | null;
+  trackName?: string;
+  isSubscribed?: boolean;
+  isDesired?: boolean;
+  track?: { attachedElements?: unknown[] } | null;
+  setSubscribed?: (subscribed: boolean) => unknown;
+  /** the guard `guardPub()` stamps once per publication */
+  __stoatGuard?: boolean;
+}
+
+/** The publication `forgetDisabled()` writes to. LiveKit keeps the cached
+ * disabled flag on the subscription entry and declares it `protected` on
+ * `RemoteTrackPublication`, so it cannot sit on the view the watch reads and the
+ * write goes through this intersection */
+export type StoatWatchPublicationWrite = StoatWatchPublicationView & {
+  requestedDisabled?: unknown;
+};
+
+/** One share's participant and publication pair, as `decorate()` and the plate
+ * carry it */
+export interface StoatWatchRef {
+  participant: StoatWatchParticipantView;
+  publication: StoatWatchPublicationView;
+  source: string;
+}
+
+/** A participant and one of its screen-share publications */
+export interface StoatWatchShare {
+  part: StoatWatchParticipantView;
+  pub: StoatWatchPublicationView;
+}
+
+/** `watch.info()`: what the debug reader reports, or the throw it caught */
+export interface StoatWatchInfo {
+  vids?: number;
+  focus?: string | null;
+  pins?: string[];
+  enabled?: boolean;
+  ok?: boolean;
+  err?: string;
+}
+
+/** `window.__stoatWatch`: watch-on-demand for screen shares. The sidebar row and
+ * the user menu read `watchingUser()` and `stopFor()`; the sound sink's muted
+ * getter reads `audioWanted()` and `forgetDisabled()`; `stoatPopout.ts` pins
+ * shares through `pins` and finds tiles through `shareTile()` */
 export interface StoatWatchView {
   enabled: boolean;
+  pins: Set<string>;
+  /** the room the last `bind()` attached to, so a repeat is a no-op */
+  _room: StoatRoomView | null;
+  /** the track sids the last tick saw live, which the plate checks before pinning */
+  liveSids?: Set<string>;
+  ok(): boolean;
+  setEnabled(on: boolean): boolean;
+  info(): StoatWatchInfo;
+  desired(voice: StoatWatchVoiceView | undefined, ref: StoatWatchRef): boolean;
+  bind(room: StoatRoomView | null | undefined): void;
+  shareOf(userId: string): StoatWatchShare | null;
   watchingUser(userId: string): boolean;
-  stopFor(userId: string): void;
+  audioWanted(userId: string): boolean;
+  forgetDisabled(pub: StoatWatchPublicationView | null | undefined): void;
+  shareBySid(sid: string): StoatWatchShare | null;
+  watch(sid: string | null, ref: StoatWatchRef | null): void;
+  unwatch(sid: string | null | undefined): void;
+  stopFor(userId: string): boolean;
+  closeMenu(): void;
+  openMenu(ev: MouseEvent, tile: HTMLElement, sid: string): void;
+  shareTile(part: StoatWatchParticipantView, sid: string): HTMLElement | null;
+  decorate(
+    pub: StoatWatchPublicationView,
+    ref: StoatWatchRef,
+    subscribed: boolean,
+  ): void;
+  guardPub(pub: StoatWatchPublicationView, ref: StoatWatchRef): void;
+  sweep(liveSids: Set<string>): void;
+  tick(): void;
 }
 
 /** What one guard pass recorded: the move guard stamps `__vaLast`, the mute
@@ -312,6 +415,8 @@ export const stoatVoiceAdminGlobals = (): StoatVoiceAdminGlobals =>
 export const stoatVoiceAdminTimers: StoatVoiceAdminTimers = {
   timeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (handle) => clearTimeout(handle),
+  interval: (fn, ms) => setInterval(fn, ms),
+  clearInterval: (handle) => clearInterval(handle),
 };
 
 /** `JSON.parse(localStorage.auth).session.token`, or null when there is none */

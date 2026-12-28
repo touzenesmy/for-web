@@ -48,6 +48,8 @@ const createHarness = (
     timers: {
       timeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (handle) => clearTimeout(handle),
+      interval: (fn, ms) => setInterval(fn, ms),
+      clearInterval: (handle) => clearInterval(handle),
     },
   });
 
