@@ -52,6 +52,13 @@ import "./lib/stoatNoiseGateCard";
  * a quiet mic before the first voice channel opens.
  */
 import "./lib/stoatVoiceAdmin";
+/**
+ * Evaluated on import: installs `window.__stoatUpdate`, the desktop update pill,
+ * the installing overlay and the Desktop settings channel card, so a source-built
+ * entry carries the UI and the deploy-time patch-update stands aside instead of
+ * injecting its own copy.
+ */
+import "./lib/stoatUpdate";
 import "./sentry";
 
 import { JSX, createEffect, on, onMount } from "solid-js";
