@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * The foundation installer over injected globals, an injected document, timers,
- * href and stamp: the forty-two globals it publishes and the module handles it
+ * href and stamp: the forty-three globals it publishes and the module handles it
  * hands back, the guard that leaves a first installer alone, the boot entry and
  * the build stamp landing after it, the 4 s boot upload, what `dispose()` unwinds,
  * and the import-time self-install `index.tsx` relies on.
@@ -18,6 +18,7 @@ import type {
   StoatTraceEntry,
   StoatVoiceAdminGlobals,
   StoatVoiceAdminStorage,
+  StoatVoiceAdminUi,
   StoatWatchView,
 } from "./stoatVoiceAdminGlobals";
 import type { StoatTraceRequestInit } from "./stoatVoiceTrace";
@@ -36,7 +37,7 @@ interface PostedPayload {
   entries: StoatTraceEntry[];
 }
 
-/** The forty-two globals the installer publishes */
+/** The forty-three globals the installer publishes */
 const PUBLISHED = [
   "__stoatTrace",
   "__stoatTraceUpload",
@@ -80,6 +81,7 @@ const PUBLISHED = [
   "__stoatShareResumeClear",
   "__stoatShareRemember",
   "__stoatOnVoiceConnected",
+  "__voiceAdminUI",
 ] as const;
 
 /** A key/value store that remembers what it was given */
@@ -155,12 +157,12 @@ afterEach(() => {
 });
 
 describe("the installer", () => {
-  test("install() publishes the forty-two globals and hands the modules back", () => {
+  test("install() publishes the forty-three globals and hands the modules back", () => {
     const { globals, installer } = createHarness();
 
     expect(installer.install()).toBe(true);
 
-    expect(PUBLISHED).toHaveLength(42);
+    expect(PUBLISHED).toHaveLength(43);
     for (const name of PUBLISHED) {
       expect(globals[name]).toBeDefined();
     }
@@ -179,6 +181,8 @@ describe("the installer", () => {
     expect(installer.ladder()).not.toBeNull();
     expect(installer.ghost()).not.toBeNull();
     expect(installer.shareResume()).not.toBeNull();
+    expect(installer.ui()).not.toBeNull();
+    expect(installer.drag()).not.toBeNull();
     expect(installer.admin()).not.toBeNull();
     expect(installer.afk()?.watch).toBe(globals.__stoatAfkWatch);
     expect(installer.flags()?.isServerMuted).toBe(globals.__stoatIsServerMuted);
@@ -203,6 +207,7 @@ describe("the installer", () => {
     expect(installer.shareResume()?.onVoiceConnected).toBe(
       globals.__stoatOnVoiceConnected,
     );
+    expect(installer.ui()?.view).toBe(globals.__voiceAdminUI);
   });
 
   test("a second installer leaves the first one alone", () => {
@@ -331,6 +336,7 @@ describe("the installer", () => {
     expect(globals.__stoatShareResumeClear).toBeUndefined();
     expect(globals.__stoatShareRemember).toBeUndefined();
     expect(globals.__stoatOnVoiceConnected).toBeUndefined();
+    expect(globals.__voiceAdminUI).toBeUndefined();
     expect(installer.trace()).toBeNull();
     expect(installer.pill()).toBeNull();
     expect(installer.gate()).toBeNull();
@@ -346,6 +352,8 @@ describe("the installer", () => {
     expect(installer.ladder()).toBeNull();
     expect(installer.ghost()).toBeNull();
     expect(installer.shareResume()).toBeNull();
+    expect(installer.ui()).toBeNull();
+    expect(installer.drag()).toBeNull();
     expect(installer.admin()).toBeNull();
 
     advance(4000);
@@ -399,12 +407,15 @@ describe("the installer", () => {
       tick: () => undefined,
     };
     globals.__stoatWatch = foreignWatch;
+    const foreignUi: StoatVoiceAdminUi = { notice: () => undefined };
+    globals.__voiceAdminUI = foreignUi;
 
     installer.dispose();
 
     expect(globals.__stoatMicMark).toBe(foreign);
     expect(globals.__stoatSound).toBeUndefined();
     expect(globals.__stoatWatch).toBe(foreignWatch);
+    expect(globals.__voiceAdminUI).toBe(foreignUi);
   });
 });
 
@@ -419,6 +430,7 @@ describe("the import-time install", () => {
     expect(typeof g.__stoatVoiceTraceDump).toBe("function");
     expect(g.__voiceAdmin).not.toBeNull();
     expect(typeof g.__stoatSound).toBe("function");
+    expect(typeof g.__voiceAdminUI?.notice).toBe("function");
   });
 
   test("a second import on the same window is a no-op", async () => {

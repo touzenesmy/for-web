@@ -20,8 +20,8 @@
  * (`__stoatCallLockRelease`), the stamp (`__stoatStampRejoin`), the cancel
  * (`__stoatCancelReconnect`), the ladder (`__stoatConnectWithRetry`) and the
  * screen-share resume's three (`__stoatShareResumeClear`, `__stoatShareRemember`,
- * `__stoatOnVoiceConnected`), then booting the ring with a `boot` entry and one upload. The
- * republish watcher publishes nothing:
+ * `__stoatOnVoiceConnected`), the admin dialogs and the sidebar drag (`__voiceAdminUI`), then
+ * booting the ring with a `boot` entry and one upload. The republish watcher publishes nothing:
  * it reads `__stoatCanPublish`, `__stoatRtc` and `__stoatTrace` and asks
  * `syncMicrophone()`, all of which the earlier modules already published.
  * This is the same wiring as a factory: one mount is one instance of each module,
@@ -53,6 +53,12 @@
  *     lock, the RTC state and the pill go into the ladder, the ghost and the share resume, so a
  *     test can inject each of the five through `deps.callLock`, `deps.markers`, `deps.ladder`,
  *     `deps.ghost` and `deps.shareResume`
+ *   - the patch built the AFK settings dialog, the move dialog and the four context-menu
+ *     actions inline in the one pass; the installer builds them as two modules in the same
+ *     order, after the screen-share resume, and shares one instance of each, so a test can
+ *     inject them through `deps.ui` and `deps.drag`. The drag publishes no global of its own:
+ *     it is reachable through the installer's `drag()`, and its listeners go on the document
+ *     the installer hands it
  *   - the markers have no `dispose()`: they only read and write stores, so there is nothing to
  *     unwind, and `dispose()` disposes the other four
  */
@@ -64,6 +70,8 @@ import type { StoatAfk, StoatAfkDeps } from "./stoatAfk";
 import { createStoatAfk } from "./stoatAfk";
 import type { StoatCallLock, StoatCallLockDeps } from "./stoatCallLock";
 import { createStoatCallLock } from "./stoatCallLock";
+import type { StoatDragDrop, StoatDragDropDeps } from "./stoatDragDrop";
+import { createStoatDragDrop } from "./stoatDragDrop";
 import type {
   StoatRejoinLadder,
   StoatRejoinLadderDeps,
@@ -123,6 +131,11 @@ import {
   stoatVoiceAdminGlobals,
   stoatVoiceAdminTimers,
 } from "./stoatVoiceAdminGlobals";
+import type {
+  StoatVoiceAdminUiDeps,
+  StoatVoiceAdminUiModule,
+} from "./stoatVoiceAdminUI";
+import { createStoatVoiceAdminUi } from "./stoatVoiceAdminUI";
 import type { StoatVoiceTrace, StoatVoiceTraceDeps } from "./stoatVoiceTrace";
 import { createStoatVoiceTrace } from "./stoatVoiceTrace";
 import type { StoatWatch, StoatWatchDeps } from "./stoatWatch";
@@ -175,6 +188,10 @@ export interface StoatVoiceAdminDeps {
   ghost?: StoatSelfGhostDeps;
   /** The deps of the one-click screen-share resume */
   shareResume?: StoatShareResumeDeps;
+  /** The deps of the admin UI dialogs */
+  ui?: StoatVoiceAdminUiDeps;
+  /** The deps of the sidebar drag-and-drop */
+  drag?: StoatDragDropDeps;
   /** The build stamp; `collectBuildStamp()` by default */
   stamp?: () => Promise<string>;
   /** `location.href`, for the boot entry */
@@ -201,6 +218,8 @@ export interface StoatVoiceAdminInstaller {
   ladder(): StoatRejoinLadder | null;
   ghost(): StoatSelfGhost | null;
   shareResume(): StoatShareResume | null;
+  ui(): StoatVoiceAdminUiModule | null;
+  drag(): StoatDragDrop | null;
   admin(): StoatVoiceAdminCore | null;
   /** Unwind: every module, the boot upload, then the published globals */
   dispose(): void;
@@ -241,6 +260,8 @@ export function createStoatVoiceAdminInstaller(
   let ladderRef: StoatRejoinLadder | null = null;
   let ghostRef: StoatSelfGhost | null = null;
   let shareResumeRef: StoatShareResume | null = null;
+  let uiRef: StoatVoiceAdminUiModule | null = null;
+  let dragRef: StoatDragDrop | null = null;
   let bootTimer: StoatVoiceAdminTimerHandle | null = null;
   let buildStamp: string | null = null;
 
@@ -344,6 +365,18 @@ export function createStoatVoiceAdminInstaller(
       lock: callLock,
       ...deps?.shareResume,
     });
+    const ui = createStoatVoiceAdminUi({
+      globals,
+      document: doc,
+      timers,
+      ...deps?.ui,
+    });
+    const drag = createStoatDragDrop({
+      globals,
+      document: doc,
+      timers,
+      ...deps?.drag,
+    });
     traceRef = trace;
     coreRef = core;
     dialogRef = dialog;
@@ -361,6 +394,8 @@ export function createStoatVoiceAdminInstaller(
     ladderRef = ladder;
     ghostRef = ghost;
     shareResumeRef = shareResume;
+    uiRef = ui;
+    dragRef = drag;
 
     const g = globals();
     g.__stoatTrace = trace.push;
@@ -405,6 +440,7 @@ export function createStoatVoiceAdminInstaller(
     g.__stoatShareResumeClear = shareResume.clearWithHint;
     g.__stoatShareRemember = shareResume.remember;
     g.__stoatOnVoiceConnected = shareResume.onVoiceConnected;
+    g.__voiceAdminUI = ui.view;
 
     trace.hydrate();
     trace.push("boot", { build: buildStamp, href: href() });
@@ -452,6 +488,10 @@ export function createStoatVoiceAdminInstaller(
     ghostRef = null;
     const shareResume = shareResumeRef;
     shareResumeRef = null;
+    const ui = uiRef;
+    uiRef = null;
+    const drag = dragRef;
+    dragRef = null;
     const boot = bootTimer;
     bootTimer = null;
     if (boot !== null) timers.clearTimeout(boot);
@@ -470,6 +510,8 @@ export function createStoatVoiceAdminInstaller(
     ladder?.dispose();
     ghost?.dispose();
     shareResume?.dispose();
+    ui?.dispose();
+    drag?.dispose();
 
     const g = globals();
     if (trace) {
@@ -549,6 +591,7 @@ export function createStoatVoiceAdminInstaller(
       if (g.__stoatOnVoiceConnected === shareResume.onVoiceConnected)
         delete g.__stoatOnVoiceConnected;
     }
+    if (ui && g.__voiceAdminUI === ui.view) delete g.__voiceAdminUI;
   }
 
   return {
@@ -568,6 +611,8 @@ export function createStoatVoiceAdminInstaller(
     ladder: () => ladderRef,
     ghost: () => ghostRef,
     shareResume: () => shareResumeRef,
+    ui: () => uiRef,
+    drag: () => dragRef,
     admin: () => coreRef,
     dispose,
   };

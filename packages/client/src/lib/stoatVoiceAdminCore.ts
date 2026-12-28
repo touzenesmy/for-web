@@ -18,6 +18,10 @@
  *     same `X-Session-Token`, the same `no session` throw and the same `error` /
  *     status fallback, and `createStoatVoiceAdminCore()` keeps its own for the
  *     four endpoints
+ *   - the drag-and-drop and the UI dialogs post bodies as well as reading, so
+ *     `stoatVoiceAdminPost(path, body)` builds the same call with a `POST` when
+ *     there is a body and a `GET` when there is none, the way the core's own
+ *     `call()` does
  *   - the patch's `token()` returned `JSON.parse(localStorage.auth).session.token`
  *     and returned `null` on a parse failure; this reads it through the shared
  *     `stoatVoiceAdminSessionToken()` and `call()` throws `no session` when there
@@ -259,6 +263,35 @@ export function stoatVoiceAdminCall(
       method: "GET",
       headers: { "X-Session-Token": t, "Content-Type": "application/json" },
       body: undefined,
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(textOf(payload, "error") ?? String(res.status));
+    }
+    return res.json();
+  };
+}
+
+/** The POST the drag-and-drop and the UI dialogs post through */
+export type StoatVoiceAdminPost = (
+  path: string,
+  body: object | null,
+) => Promise<unknown>;
+
+/** Build the shared POST over the outside world */
+export function stoatVoiceAdminPost(
+  deps?: StoatVoiceAdminCallDeps,
+): StoatVoiceAdminPost {
+  const local = deps?.local ?? emptyLocal();
+  const fetchAdmin = deps?.fetch ?? defaultFetch;
+
+  return async (path: string, body: object | null) => {
+    const t = stoatVoiceAdminSessionToken(local);
+    if (!t) throw new Error("no session");
+    const res = await fetchAdmin(BASE + path, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Session-Token": t, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
     });
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));

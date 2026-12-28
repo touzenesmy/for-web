@@ -144,8 +144,19 @@ export interface StoatStateView {
     /** the whole roster, which the server-flag icon renderer walks to find one
      * user's voice state without knowing which channel they are in */
     toList?: () => unknown[];
+    /** the channel's own store object, which the drag-and-drop and the move
+     * dialog ask whether it has a `voice` field, and which server it belongs to */
+    getUnderlyingObject?: (cid: string) => unknown;
   };
-  users?: { get?: (uid: string) => unknown };
+  users?: {
+    get?: (uid: string) => unknown;
+    /** the whole roster, which the drag-and-drop walks to match a row's name
+     * against a user when its avatar is not there to read the id off */
+    toList?: () => unknown[];
+  };
+  /** `Client.servers`, which the drag-and-drop asks whether the local user may
+   * move members out of a channel */
+  servers?: { get?: (sid: string) => unknown };
   /** `Client.on(event, handler)`: the client's own event bus, which the roster
    * resync hooks `connected` onto. The handler takes whatever the client passes,
    * and the return is void, so an unsubscribe is not reachable */
