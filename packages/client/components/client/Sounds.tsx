@@ -65,7 +65,7 @@ export class SoundController {
    * @returns Whether a sound is currently playing
    */
   isPlaying(): boolean {
-    return this.node?.paused ?? false;
+    return !!this.node && !this.node.paused;
   }
 
   /**
@@ -95,7 +95,7 @@ export class SoundController {
    *
    * @param sound The sound to play
    * @param force Bypass canPlay check
-   * @returns Whether the sound played
+   * @returns Whether the audio node was created and play was attempted
    */
   playSound(sound: keyof TypeSounds, force?: boolean): boolean {
     if (!force && !this.canPlay(sound)) {

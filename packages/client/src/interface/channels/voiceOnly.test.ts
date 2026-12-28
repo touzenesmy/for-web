@@ -124,6 +124,8 @@ vi.mock("@revolt/state/stores/Layout", () => ({
 
 vi.mock("@revolt/ui", async () => {
   const { default: h } = await import("solid-js/h");
+  const { HookScope } =
+    await import("@revolt/ui/components/utils/selectorHooks");
   return {
     BelowFloatingHeader: () =>
       h("div", { "data-probe": "below-floating-header" }),
@@ -131,6 +133,7 @@ vi.mock("@revolt/ui", async () => {
       h("button", { "data-probe": "button" }, props.children),
     Header: (props: { children?: unknown }) =>
       h("div", { "data-probe": "header" }, props.children),
+    HookScope,
     IconButton: (props: { children?: unknown }) =>
       h("button", { "data-probe": "icon-button" }, props.children),
     NewMessages: () => h("div", { "data-probe": "new-messages" }),
