@@ -168,18 +168,18 @@ describe("SoundController", () => {
     expect(audioInstances).toHaveLength(2);
   });
 
-  test("isPlaying reports the node's paused flag as-is", () => {
+  test("isPlaying reports whether the node is unpaused", () => {
     const sound = new SoundController(sounds);
 
+    // Nothing has been played yet, so there is no node to be playing.
     expect(sound.isPlaying()).toBe(false);
+
     sound.playSound("message");
-
-    // The upstream quirk, preserved: the controller returns `node?.paused ?? false`,
-    // so a playing node (paused=false) reads as false and a paused node reads true.
     expect(audioInstances[0]!.paused).toBe(false);
-    expect(sound.isPlaying()).toBe(false);
-
-    audioInstances[0]!.paused = true;
     expect(sound.isPlaying()).toBe(true);
+
+    // A paused node has stopped playing, freeing the controller for the next sound.
+    audioInstances[0]!.paused = true;
+    expect(sound.isPlaying()).toBe(false);
   });
 });

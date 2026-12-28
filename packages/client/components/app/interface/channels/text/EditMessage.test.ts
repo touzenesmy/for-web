@@ -59,9 +59,11 @@ vi.mock("@tanstack/solid-query", () => ({
   useMutation: () => ({ isPending: false, mutate: () => undefined }),
 }));
 
-vi.mock("@revolt/ui", () => ({
-  Text: () => null,
-}));
+vi.mock("@revolt/ui", async () => {
+  const { HookScope } =
+    await import("@revolt/ui/components/utils/selectorHooks");
+  return { HookScope, Text: () => null };
+});
 
 vi.mock("@revolt/ui/components/features/texteditor/TextEditor2", async () => {
   const { default: h } = await import("solid-js/h");
