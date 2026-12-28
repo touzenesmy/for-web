@@ -5,11 +5,12 @@
  * storage, fetch and document: the session token read, the four endpoints' methods
  * and bodies, the error a non-ok status throws, the two roster name lookups and the
  * fallbacks behind them, the dialog's backdrop, its stylesheet, the three ways it
- * closes and the error card, and the GET the AFK watcher and the two mirrors read
- * through.
+ * closes and the error card, the GET the AFK watcher and the two mirrors read
+ * through, and the three factories reading the browser's `localStorage.auth` by
+ * default.
  */
 
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
   StoatVoiceAdminCall,
   StoatVoiceAdminRequestInit,
@@ -19,6 +20,7 @@ import {
   createStoatVoiceAdminCore,
   createStoatVoiceAdminDialog,
   stoatVoiceAdminCall,
+  stoatVoiceAdminPost,
 } from "./stoatVoiceAdminCore";
 import type {
   StoatVoiceAdminGlobals,
@@ -337,6 +339,75 @@ describe("the shared GET", () => {
       muted: ["u1"],
       servers: { s1: ["u1"] },
     });
+  });
+});
+
+describe("the browser default", () => {
+  const posted: Posted[] = [];
+
+  /** The browser's fetch, answering every endpoint */
+  const stubFetch = (): void => {
+    vi.stubGlobal("fetch", (url: string, init: StoatVoiceAdminRequestInit) => {
+      posted.push({ url, init });
+      return Promise.resolve(response());
+    });
+  };
+
+  /** The browser's `localStorage`, carrying the auth or nothing */
+  const stubAuth = (token: string | null): void => {
+    localStorage.clear();
+    if (token !== null) {
+      localStorage.setItem("auth", JSON.stringify({ session: { token } }));
+    }
+  };
+
+  beforeEach(() => {
+    posted.length = 0;
+    stubFetch();
+  });
+
+  afterEach(() => {
+    stubAuth(null);
+    vi.unstubAllGlobals();
+  });
+
+  test("the core's own store is the browser's", async () => {
+    stubAuth("tok");
+    const core = createStoatVoiceAdminCore();
+
+    await core.state();
+
+    expect(posted[0].url).toBe("/voice-admin/state");
+    expect(posted[0].init.headers["X-Session-Token"]).toBe("tok");
+  });
+
+  test("the shared GET and POST read the browser's auth", async () => {
+    stubAuth("tok");
+    const call = stoatVoiceAdminCall();
+    const post = stoatVoiceAdminPost();
+
+    await call("/afk");
+    await post("/kick", { user: "u1" });
+
+    expect(posted[0].url).toBe("/voice-admin/afk");
+    expect(posted[0].init.method).toBe("GET");
+    expect(posted[0].init.headers["X-Session-Token"]).toBe("tok");
+    expect(posted[1].url).toBe("/voice-admin/kick");
+    expect(posted[1].init.method).toBe("POST");
+    expect(posted[1].init.headers["X-Session-Token"]).toBe("tok");
+  });
+
+  test("with no auth in the browser's store nothing posts", async () => {
+    stubAuth(null);
+    const core = createStoatVoiceAdminCore();
+    const call = stoatVoiceAdminCall();
+    const post = stoatVoiceAdminPost();
+
+    await expect(core.state()).rejects.toThrow("no session");
+    await expect(call("/afk")).rejects.toThrow("no session");
+    await expect(post("/kick", { user: "u1" })).rejects.toThrow("no session");
+
+    expect(posted).toEqual([]);
   });
 });
 
