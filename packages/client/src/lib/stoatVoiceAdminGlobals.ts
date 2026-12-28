@@ -10,6 +10,12 @@
  * connect and disconnect paths keep: the room owner stamp, the join blip
  * one-shot, the disconnect ring and the cross-slice callbacks.
  *
+ * The roster resync and the activity reporting add the six they publish —
+ * `__stoatRosterResync`, `__stoatMoved`, `__stoatToast`, `__stoatReportActivity`,
+ * `__stoatAfk` and `__stoatReportDeafen` — plus the two views they read: the
+ * window's `native.systemIdle` the idle sampler asks, and the focus id the
+ * watch-idle sampler reads off `__stoatVoice`.
+ *
  * The event-dispatch deltas in `src/lib/events/v1.ts` read and write the move
  * dedupe (`__stoatMoveTo`), the follow-along callback (`__stoatMoved`) and the
  * three server-flag refreshes too.
@@ -53,12 +59,26 @@ export interface StoatTraceChannel {
   _id?: string;
 }
 
+/** What one `GET /voice-admin/state` resync returned: the ghosts it dropped, or
+ * the status code or the throw that stopped the pass */
+export interface StoatRosterResyncResult {
+  removed?: number;
+  error?: number | string;
+}
+
+/** `window.__stoatRosterResync()`: one pass, awaited by the smoke test's two
+ * passes over the same roster */
+export type StoatRosterResyncCall = () => Promise<StoatRosterResyncResult>;
+
 /** The room the sound gate and the watch controller read
  * (`room()?.localParticipant`, `room()?.remoteParticipants`) */
 export interface StoatRoomView {
   localParticipant?: unknown;
   remoteParticipants?: Map<string, StoatWatchParticipantView> | null;
-  on?(event: string, handler: () => void): void;
+  /** the room event the activity binding listens on. The handler takes whatever
+   * the room passes — `activeSpeakersChanged` hands it the speaker list — so the
+   * signature carries the arguments rather than none of them */
+  on?(event: string, handler: (...args: unknown[]) => void): void;
 }
 
 /** `window.__stoatRtc`: the `Voice` controller */
@@ -105,6 +125,10 @@ export interface StoatStateView {
     toList?: () => unknown[];
   };
   users?: { get?: (uid: string) => unknown };
+  /** `Client.on(event, handler)`: the client's own event bus, which the roster
+   * resync hooks `connected` onto. The handler takes whatever the client passes,
+   * and the return is void, so an unsubscribe is not reachable */
+  on?: (event: string, handler: (...args: unknown[]) => void) => void;
 }
 
 /** A channel, as the server-flag icon renderer reads it: the server the channel
@@ -137,6 +161,15 @@ export interface StoatAfkConfig {
   mute?: unknown;
 }
 
+/** `GET /voice-admin/afk/last`: the reason the local user was last moved into the
+ * AFK channel. `age` is the server's own measure of how long ago the move
+ * happened, so a local clock hours off cannot hide a fresh reason */
+export interface StoatAfkLastRecord {
+  reason?: string;
+  channel?: string;
+  age?: unknown;
+}
+
 /** `window.__stoatSidebarFlags(userId)`: the camera and screenshare flags the
  * sidebar row reads for one user */
 export interface StoatSidebarFlags {
@@ -156,6 +189,14 @@ export interface StoatWatchVoiceView {
   trackId?: (track: unknown) => string;
   isFocus?: (track: unknown) => boolean;
   toggleFocus?: (track?: unknown) => unknown;
+}
+
+/** `window.__stoatVoice`, as far as the watch-idle sampler reads it: the id of the
+ * focused track, which is what makes a screen share the one being watched. The
+ * watch casts `__stoatVoice` to `StoatWatchVoiceView`, so the activity sampler
+ * reads it through this intersection instead */
+export interface StoatFocusVoiceView {
+  focusId?: () => string | undefined;
 }
 
 /** A remote participant, as the watch controller reads it */
@@ -323,6 +364,20 @@ export type StoatConnectWithRetry = (
 /** `window.__stoatReportDeafen(kind)`: report `is_receiving` / `is_publishing` */
 export type StoatReportDeafen = (kind: number) => void;
 
+/** The three sources of activity the report ranks: a voice in the call, a watched
+ * screen share, and pointer or key input */
+export type StoatActivityKind = "voice" | "watch" | "input";
+
+/** `window.__stoatReportActivity(kind)`: record that one source just made noise */
+export type StoatReportActivity = (kind: StoatActivityKind) => void;
+
+/** `window.__stoatAfk`: the two debug readers the activity sampler exposes — the
+ * id the watch-idle tick settled on, and whether an activity report is pending */
+export interface StoatAfkDebug {
+  watching(): string | null;
+  reporting(): boolean;
+}
+
 /** `window.__voiceAdminUI`: the admin dialog, as the controller raises notices,
  * and as the sidebar row and the context menus raise their actions */
 export interface StoatVoiceAdminUi {
@@ -359,6 +414,30 @@ export interface StoatVoiceAdminApi {
     deafened: boolean,
     server?: string | null,
   ): Promise<unknown>;
+}
+
+/** The window's own geometry, which the watch-idle sampler falls back to when
+ * `IntersectionObserver` is not there, and the four listeners the activity sampler
+ * attaches to */
+export interface StoatActivityWindowView {
+  innerWidth: number;
+  innerHeight: number;
+  addEventListener(
+    type: string,
+    handler: (event: Event) => void,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  removeEventListener(
+    type: string,
+    handler: (event: Event) => void,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+}
+
+/** `window.native`, the Electron and CEF bridge the idle sampler asks: the idle
+ * state the platform reports, which on Wayland comes back `"unknown"` */
+export interface StoatNativeView {
+  systemIdle?: () => unknown;
 }
 
 /** The globals the ported modules read and write, `window` in production */
@@ -477,6 +556,18 @@ export interface StoatVoiceAdminGlobals {
   /** `window.__stoatIconLast`: the last icon value per user, so the deafened
    * icon only traces when it changes */
   __stoatIconLast?: Record<string, boolean> | null;
+  /** `window.__stoatRosterResync()`: one pass over the roster, dropping a ghost
+   * on its second miss */
+  __stoatRosterResync?: StoatRosterResyncCall | null;
+  /** `window.__stoatReportActivity(kind)`: record activity of one of the three
+   * sources, and flush it on the 20 s window */
+  __stoatReportActivity?: StoatReportActivity | null;
+  /** `window.__stoatAfk`: the two debug readers over the watch-idle tick and the
+   * pending activity */
+  __stoatAfk?: StoatAfkDebug | null;
+  /** `window.native`: the platform bridge, which the idle sampler reads
+   * `systemIdle` from */
+  native?: StoatNativeView | null;
   /** `window.__vaLast` / `__vaLastM`: what the move guard and the mute guard
    * recorded on their last pass */
   __vaLast?: StoatGuardRecord | null;
@@ -507,6 +598,24 @@ export const stoatVoiceAdminSessionToken = (
     const auth = JSON.parse(raw) as { session?: { token?: unknown } };
     const token = auth?.session?.token;
     return typeof token === "string" ? token : null;
+  } catch {
+    /* no auth, or one the parse cannot read */
+  }
+  return null;
+};
+
+/** `JSON.parse(localStorage.auth).session.userId`, or null when there is none:
+ * the identity the roster resync spares its own entry, and the one the
+ * `activeSpeakersChanged` binding looks for in the speaker list */
+export const stoatVoiceAdminUserId = (
+  local: StoatVoiceAdminStorage,
+): string | null => {
+  try {
+    const raw = local.getItem(AUTH_KEY);
+    if (raw === null) return null;
+    const auth = JSON.parse(raw) as { session?: { userId?: unknown } };
+    const userId = auth?.session?.userId;
+    return typeof userId === "string" ? userId : null;
   } catch {
     /* no auth, or one the parse cannot read */
   }

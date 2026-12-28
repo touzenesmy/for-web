@@ -13,8 +13,11 @@
  * `__stoatServerDeafenedByServer`, `__stoatIsServerMuted`,
  * `__stoatIsServerDeafened`, `__stoatServerMuteRefresh`,
  * `__stoatServerDeafenRefresh`, `__stoatServerFlagSync`, `__stoatServerFlag`,
- * `__stoatSelfFlag`, `__stoatServerId`, `__stoatSelfId`), then booting the ring
- * with a `boot` entry and one upload. The republish watcher publishes nothing:
+ * `__stoatSelfFlag`, `__stoatServerId`, `__stoatSelfId`), the roster resync
+ * (`__stoatRosterResync`), the move notice and the toast (`__stoatMoved`, `__stoatToast`),
+ * the activity report and its two debug readers (`__stoatReportActivity`, `__stoatAfk`) and
+ * the deafen report (`__stoatReportDeafen`), then booting the ring with a `boot` entry and
+ * one upload. The republish watcher publishes nothing:
  * it reads `__stoatCanPublish`, `__stoatRtc` and `__stoatTrace` and asks
  * `syncMicrophone()`, all of which the earlier modules already published.
  * This is the same wiring as a factory: one mount is one instance of each module,
@@ -37,13 +40,25 @@
  *     the AFK module rewrites it on every successful `GET /afk`, so it is
  *     compared against the channel the module holds now and not against the one
  *     it published
+ *   - the patch read the call state off its own locals; the installer builds the RTC
+ *     state readers once and hands them to the activity sampler as its `inCall()` and
+ *     `channelId()`, so `deps.rtcState` injects them
  */
 
 import { collectBuildStamp } from "./diagnostics";
+import type { StoatActivity, StoatActivityDeps } from "./stoatActivity";
+import { createStoatActivity } from "./stoatActivity";
 import type { StoatAfk, StoatAfkDeps } from "./stoatAfk";
 import { createStoatAfk } from "./stoatAfk";
 import type { StoatRejoinPill, StoatRejoinPillDeps } from "./stoatRejoinPill";
 import { createStoatRejoinPill } from "./stoatRejoinPill";
+import type {
+  StoatRosterResync,
+  StoatRosterResyncDeps,
+} from "./stoatRosterResync";
+import { createStoatRosterResync } from "./stoatRosterResync";
+import type { StoatRtcStateDeps } from "./stoatRtcState";
+import { createStoatRtcState } from "./stoatRtcState";
 import type {
   StoatServerFlags,
   StoatServerFlagsDeps,
@@ -56,6 +71,8 @@ import type {
 import { createStoatServerRepublish } from "./stoatServerRepublish";
 import type { StoatSoundGate, StoatSoundGateDeps } from "./stoatSoundGate";
 import { createStoatSoundGate } from "./stoatSoundGate";
+import type { StoatToast, StoatToastDeps } from "./stoatToast";
+import { createStoatToast } from "./stoatToast";
 import type {
   StoatVoiceAdminCore,
   StoatVoiceAdminCoreDeps,
@@ -109,6 +126,14 @@ export interface StoatVoiceAdminDeps {
   flags?: StoatServerFlagsDeps;
   /** The deps of the server-unmute republish watcher */
   republish?: StoatServerRepublishDeps;
+  /** The deps of the RTC state readers */
+  rtcState?: StoatRtcStateDeps;
+  /** The deps of the roster resync */
+  resync?: StoatRosterResyncDeps;
+  /** The deps of the move notice and the toast */
+  toast?: StoatToastDeps;
+  /** The deps of the activity sampler */
+  activity?: StoatActivityDeps;
   /** The build stamp; `collectBuildStamp()` by default */
   stamp?: () => Promise<string>;
   /** `location.href`, for the boot entry */
@@ -127,6 +152,9 @@ export interface StoatVoiceAdminInstaller {
   afk(): StoatAfk | null;
   flags(): StoatServerFlags | null;
   republish(): StoatServerRepublish | null;
+  resync(): StoatRosterResync | null;
+  toast(): StoatToast | null;
+  activity(): StoatActivity | null;
   admin(): StoatVoiceAdminCore | null;
   /** Unwind: every module, the boot upload, then the published globals */
   dispose(): void;
@@ -159,6 +187,9 @@ export function createStoatVoiceAdminInstaller(
   let afkRef: StoatAfk | null = null;
   let flagsRef: StoatServerFlags | null = null;
   let republishRef: StoatServerRepublish | null = null;
+  let resyncRef: StoatRosterResync | null = null;
+  let toastRef: StoatToast | null = null;
+  let activityRef: StoatActivity | null = null;
   let bootTimer: StoatVoiceAdminTimerHandle | null = null;
   let buildStamp: string | null = null;
 
@@ -201,6 +232,26 @@ export function createStoatVoiceAdminInstaller(
       timers,
       ...deps?.republish,
     });
+    const rtc = createStoatRtcState({ globals, ...deps?.rtcState });
+    const resync = createStoatRosterResync({
+      globals,
+      timers,
+      document: doc,
+      ...deps?.resync,
+    });
+    const toast = createStoatToast({
+      document: doc,
+      timers,
+      ...deps?.toast,
+    });
+    const activity = createStoatActivity({
+      globals,
+      document: doc,
+      timers,
+      inCall: rtc.inCall,
+      channelId: rtc.channelId,
+      ...deps?.activity,
+    });
     traceRef = trace;
     coreRef = core;
     dialogRef = dialog;
@@ -210,6 +261,9 @@ export function createStoatVoiceAdminInstaller(
     afkRef = afk;
     flagsRef = flags;
     republishRef = republish;
+    resyncRef = resync;
+    toastRef = toast;
+    activityRef = activity;
 
     const g = globals();
     g.__stoatTrace = trace.push;
@@ -241,6 +295,12 @@ export function createStoatVoiceAdminInstaller(
     g.__stoatSelfFlag = flags.selfFlag;
     g.__stoatServerId = flags.serverId;
     g.__stoatSelfId = flags.selfId;
+    g.__stoatRosterResync = resync.resync;
+    g.__stoatMoved = toast.moved;
+    g.__stoatToast = toast.toast;
+    g.__stoatReportActivity = activity.report;
+    g.__stoatAfk = activity.afk;
+    g.__stoatReportDeafen = activity.reportDeafen;
 
     trace.hydrate();
     trace.push("boot", { build: buildStamp, href: href() });
@@ -272,6 +332,12 @@ export function createStoatVoiceAdminInstaller(
     flagsRef = null;
     const republish = republishRef;
     republishRef = null;
+    const resync = resyncRef;
+    resyncRef = null;
+    const toast = toastRef;
+    toastRef = null;
+    const activity = activityRef;
+    activityRef = null;
     const boot = bootTimer;
     bootTimer = null;
     if (boot !== null) timers.clearTimeout(boot);
@@ -283,6 +349,9 @@ export function createStoatVoiceAdminInstaller(
     afk?.dispose();
     flags?.dispose();
     republish?.dispose();
+    resync?.dispose();
+    toast?.dispose();
+    activity?.dispose();
 
     const g = globals();
     if (trace) {
@@ -333,6 +402,19 @@ export function createStoatVoiceAdminInstaller(
       if (g.__stoatServerId === flags.serverId) delete g.__stoatServerId;
       if (g.__stoatSelfId === flags.selfId) delete g.__stoatSelfId;
     }
+    if (resync && g.__stoatRosterResync === resync.resync)
+      delete g.__stoatRosterResync;
+    if (toast) {
+      if (g.__stoatMoved === toast.moved) delete g.__stoatMoved;
+      if (g.__stoatToast === toast.toast) delete g.__stoatToast;
+    }
+    if (activity) {
+      if (g.__stoatReportActivity === activity.report)
+        delete g.__stoatReportActivity;
+      if (g.__stoatAfk === activity.afk) delete g.__stoatAfk;
+      if (g.__stoatReportDeafen === activity.reportDeafen)
+        delete g.__stoatReportDeafen;
+    }
   }
 
   return {
@@ -344,6 +426,9 @@ export function createStoatVoiceAdminInstaller(
     afk: () => afkRef,
     flags: () => flagsRef,
     republish: () => republishRef,
+    resync: () => resyncRef,
+    toast: () => toastRef,
+    activity: () => activityRef,
     admin: () => coreRef,
     dispose,
   };
