@@ -6,7 +6,8 @@ import { useState } from "@revolt/state";
 import { Slider, Symbol, Text } from "@revolt/ui";
 import { useNavigate } from "@solidjs/router";
 import type { Channel, Message, ServerMember, User } from "@stoat/lib";
-import { type JSX, Match, Show, Switch } from "solid-js";
+import { stoatVoiceAdminGlobals } from "@stoat/lib/stoatVoiceAdminGlobals";
+import { type JSX, createMemo, Match, Show, Switch } from "solid-js";
 import { styled } from "styled-system/jsx";
 
 import {
@@ -15,6 +16,7 @@ import {
   ContextMenuDivider,
 } from "./ContextMenu";
 import { NotificationContextMenu } from "./shared/NotificationContextMenu";
+import { voiceAdminEntryWhens, voiceAdminGuard } from "./voiceAdminMenu";
 
 /**
  * Context menu for users
@@ -27,6 +29,7 @@ export function UserContextMenu(props: {
   contextMessage?: Message;
   inVoice?: boolean;
   isScreenshare?: boolean;
+  voiceChannel?: Channel;
 }) {
   // TODO: if we take serverId instead, we could dynamically fetch server member here
   // same for the floating menu I guess?
@@ -34,6 +37,8 @@ export function UserContextMenu(props: {
   const client = useClient();
   const navigate = useNavigate();
   const { openModal, modals } = useModals();
+
+  const globals = stoatVoiceAdminGlobals();
 
   // server context
   const params = useSmartParams();
@@ -303,6 +308,35 @@ export function UserContextMenu(props: {
     );
   }
 
+  function guardMove() {
+    return voiceAdminGuard(
+      globals,
+      props.user,
+      props.member,
+      "MoveMembers",
+      "__vaLast",
+    );
+  }
+
+  function guardMute() {
+    return voiceAdminGuard(
+      globals,
+      props.user,
+      props.member,
+      "MuteMembers",
+      "__vaLastM",
+    );
+  }
+
+  globals.__stoatCanMove = guardMove;
+  globals.__stoatCanMute = guardMute;
+
+  const serverId = createMemo(() => props.member?.server?.id);
+
+  const whens = createMemo(() =>
+    voiceAdminEntryWhens(globals, props.user.id, serverId()),
+  );
+
   /**
    * Whether the user can ban a non-member in the current server
    */
@@ -392,6 +426,174 @@ export function UserContextMenu(props: {
           <Trans>Mute</Trans>
         </ContextMenuButton>
         <ContextMenuDivider />
+      </Show>
+      <Show when={whens().move}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>swap_horiz</Symbol>
+            </IconSlot>
+          }
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.pickMove?.(null, props.user.id);
+            } catch {
+              /* the dialog raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Move to channel…</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={whens().disconnect}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>headset_off</Symbol>
+            </IconSlot>
+          }
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.kick?.(null, props.user.id);
+            } catch {
+              /* the dialog raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Disconnect from call</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={whens().stopWatching}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>visibility_off</Symbol>
+            </IconSlot>
+          }
+          onClick={() => {
+            try {
+              globals.__stoatWatch?.stopFor(props.user.id);
+            } catch {
+              /* the watch global raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Stop watching</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={whens().allowAfk}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>record_voice_over</Symbol>
+            </IconSlot>
+          }
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.allowAfk?.(props.user.id);
+            } catch {
+              /* the dialog raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Allow speech in AFK</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={whens().serverMute}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>mic_off</Symbol>
+            </IconSlot>
+          }
+          destructive
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.serverMute?.(
+                props.user.id,
+                true,
+                serverId(),
+              );
+            } catch {
+              /* the dialog raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Server mute</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={whens().serverUnmute}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>mic</Symbol>
+            </IconSlot>
+          }
+          destructive
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.serverMute?.(
+                props.user.id,
+                false,
+                serverId(),
+              );
+            } catch {
+              /* the dialog raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Server unmute</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={whens().serverDeafen}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>hearing</Symbol>
+            </IconSlot>
+          }
+          destructive
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.deafen?.(props.user.id, true, serverId());
+            } catch {
+              /* the dialog raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Server deafen</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={whens().serverUndeafen}>
+        <ContextMenuButton
+          icon={
+            <IconSlot>
+              <Symbol size={16}>hearing_disabled</Symbol>
+            </IconSlot>
+          }
+          destructive
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.deafen?.(
+                props.user.id,
+                false,
+                serverId(),
+              );
+            } catch {
+              /* the dialog raises its own notice */
+            }
+            props.onClose?.();
+          }}
+        >
+          <Trans>Server undeafen</Trans>
+        </ContextMenuButton>
       </Show>
       <Show when={props.isScreenshare && !props.user.self}>
         <ContextMenuButton

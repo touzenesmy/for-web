@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 
 import { Trans } from "@lingui/solid/macro";
 import { Server } from "@stoat/lib";
+import { stoatVoiceAdminGlobals } from "@stoat/lib/stoatVoiceAdminGlobals";
 import dayjs from "dayjs";
 
 import { useClient } from "@revolt/client";
@@ -25,6 +26,8 @@ export function ServerContextMenu(props: { server: Server }) {
   const client = useClient();
   const device = useDevice();
   const { openModal } = useModals();
+
+  const globals = stoatVoiceAdminGlobals();
 
   /**
    * Mark server as read
@@ -331,6 +334,20 @@ export function ServerContextMenu(props: { server: Server }) {
           onClick={openSettings}
         >
           <Trans>Open server settings</Trans>
+        </ContextMenuButton>
+      </Show>
+      <Show when={permissionServerSettings()}>
+        <ContextMenuButton
+          icon={<Symbol size={16}>schedule</Symbol>}
+          onClick={() => {
+            try {
+              globals.__voiceAdminUI?.afkSettings?.();
+            } catch {
+              /* the dialog raises its own notice */
+            }
+          }}
+        >
+          <Trans>AFK settings…</Trans>
         </ContextMenuButton>
       </Show>
       <Show

@@ -80,6 +80,31 @@ export interface StoatStateView {
   users?: { get?: (uid: string) => unknown };
 }
 
+/** `window.__stoatSidebarFlags(userId)`: the camera and screenshare flags the
+ * sidebar row reads for one user */
+export interface StoatSidebarFlags {
+  camera: boolean;
+  screenshare: boolean;
+}
+
+/** `window.__stoatWatch`: watch-on-demand, as the Stop watching entry reads it */
+export interface StoatWatchView {
+  enabled: boolean;
+  watchingUser(userId: string): boolean;
+  stopFor(userId: string): void;
+}
+
+/** What one guard pass recorded: the move guard stamps `__vaLast`, the mute
+ * guard `__vaLastM`, so a later inspection can tell what the menu saw */
+export interface StoatGuardRecord {
+  self: boolean;
+  mem: boolean;
+  owner: boolean;
+  perm: boolean;
+  server: string | undefined;
+  r: boolean;
+}
+
 /** `window.__stoatNoise`, as the sound gate reads it */
 export interface StoatNoiseView {
   pending?(): unknown;
@@ -144,9 +169,30 @@ export type StoatConnectWithRetry = (
 /** `window.__stoatReportDeafen(kind)`: report `is_receiving` / `is_publishing` */
 export type StoatReportDeafen = (kind: number) => void;
 
-/** `window.__voiceAdminUI`: the admin dialog, as the controller raises notices */
+/** `window.__voiceAdminUI`: the admin dialog, as the controller raises notices,
+ * and as the sidebar row and the context menus raise their actions */
 export interface StoatVoiceAdminUi {
   notice?: (title: string, message: string) => void;
+  /** `afkSettings()`: raise the dialog's AFK settings tab */
+  afkSettings?: () => unknown;
+  /** `pickMove(from, userId)`: raise the move dialog for a sidebar user */
+  pickMove?: (from: string | null, userId: string) => unknown;
+  /** `kick(channel, userId, seconds)`: disconnect a sidebar user from the call */
+  kick?: (channel: string | null, userId: string, seconds?: number) => unknown;
+  /** `allowAfk(userId)`: let one user speak again while they sit in AFK */
+  allowAfk?: (userId: string) => unknown;
+  /** `serverMute(userId, muted, serverId)`: mute a user on the server */
+  serverMute?: (
+    userId: string,
+    muted: boolean,
+    serverId?: string | null,
+  ) => unknown;
+  /** `deafen(userId, deafened, serverId)`: deafen a user on the server */
+  deafen?: (
+    userId: string,
+    deafened: boolean,
+    serverId?: string | null,
+  ) => unknown;
 }
 
 /** `window.__voiceAdmin`: the four admin endpoints */
@@ -224,6 +270,36 @@ export interface StoatVoiceAdminGlobals {
   __stoatNoiseCtx?: unknown;
   __stoatVoiceCtx?: unknown;
   __stoatVoiceSettings?: { noiseSupression?: string } | null;
+  /** `window.__stoatCanMove()`: the sidebar menu's Move / Disconnect guard */
+  __stoatCanMove?: (() => boolean) | null;
+  /** `window.__stoatCanMute()`: the sidebar menu's server mute / deafen guard */
+  __stoatCanMute?: (() => boolean) | null;
+  /** `window.__stoatIsServerMuted(userId, serverId)`: the server-side mute flag */
+  __stoatIsServerMuted?:
+    | ((userId: string, serverId?: string | null) => boolean)
+    | null;
+  /** `window.__stoatIsServerDeafened(userId, serverId)`: the server-side deafen
+   * flag */
+  __stoatIsServerDeafened?:
+    | ((userId: string, serverId?: string | null) => boolean)
+    | null;
+  /** `window.__stoatSidebarFlags(userId)`: the camera and screenshare flags the
+   * sidebar row reads */
+  __stoatSidebarFlags?: ((userId: string) => StoatSidebarFlags) | null;
+  /** `window.__stoatSelfId()`: the identity of the local participant, so the
+   * deafened icon can tell the local user's own state apart */
+  __stoatSelfId?: (() => string | undefined) | null;
+  /** `window.__stoatWatch`: watch-on-demand, as the Stop watching entry reads it */
+  __stoatWatch?: StoatWatchView | null;
+  /** `window.__stoatAfkTarget(userId)`: whether one user is held in AFK */
+  __stoatAfkTarget?: ((userId: string) => boolean) | null;
+  /** `window.__stoatIconLast`: the last icon value per user, so the deafened
+   * icon only traces when it changes */
+  __stoatIconLast?: Record<string, boolean> | null;
+  /** `window.__vaLast` / `__vaLastM`: what the move guard and the mute guard
+   * recorded on their last pass */
+  __vaLast?: StoatGuardRecord | null;
+  __vaLastM?: StoatGuardRecord | null;
 }
 
 /** The window view, empty off the browser */

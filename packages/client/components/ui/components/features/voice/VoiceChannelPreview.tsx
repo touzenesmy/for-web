@@ -8,6 +8,7 @@ import {
 } from "solid-livekit-components";
 
 import { Channel, VoiceParticipant } from "@stoat/lib";
+import { stoatVoiceAdminGlobals } from "@stoat/lib/stoatVoiceAdminGlobals";
 import { Track } from "livekit-client";
 import { cva } from "styled-system/css";
 import { styled } from "styled-system/jsx";
@@ -19,6 +20,7 @@ import { InRoom } from "@revolt/rtc";
 import { Avatar, Ripple, typography } from "../../design";
 import { Row } from "../../layout";
 
+import { voiceAdminDeafened } from "./voiceAdminSidebar";
 import { VoiceStatefulUserIcons } from "./VoiceStatefulUserIcons";
 
 /**
@@ -61,7 +63,12 @@ function VariantPreview(props: { channel: Channel }) {
     <Show when={props.channel.voiceParticipants.size}>
       <Base>
         <For each={[...props.channel.voiceParticipants.values()]}>
-          {(participant) => <ParticipantPreview participant={participant} />}
+          {(participant) => (
+            <ParticipantPreview
+              participant={participant}
+              channel={props.channel}
+            />
+          )}
         </For>
       </Base>
     </Show>
@@ -81,14 +88,33 @@ function ParticipantLive() {
 
   const isSpeaking = useIsSpeaking(participant);
 
+  const globals = stoatVoiceAdminGlobals();
+
+  const camera = () => {
+    try {
+      return !!globals.__stoatSidebarFlags?.(participant().identity)?.camera;
+    } catch {
+      return false;
+    }
+  };
+
+  const screenshare = () => {
+    try {
+      return !!globals.__stoatSidebarFlags?.(participant().identity)
+        ?.screenshare;
+    } catch {
+      return false;
+    }
+  };
+
   return (
     <CommonUser
       userId={participant().identity}
       speaking={isSpeaking()}
       muted={isMuted()}
-      deafened={false}
-      camera={false}
-      screenshare={false}
+      deafened={voiceAdminDeafened(globals, participant().identity)}
+      camera={camera()}
+      screenshare={screenshare()}
       isLive
     />
   );
@@ -97,9 +123,13 @@ function ParticipantLive() {
 /**
  * Preview variant of participant
  */
-function ParticipantPreview(props: { participant: VoiceParticipant }) {
+function ParticipantPreview(props: {
+  participant: VoiceParticipant;
+  channel: Channel;
+}) {
   return (
     <CommonUser
+      voiceChannel={props.channel}
       userId={props.participant.userId}
       speaking={false}
       muted={!props.participant.isPublishing()}
@@ -120,6 +150,7 @@ function CommonUser(props: {
   deafened: boolean;
   camera: boolean;
   screenshare: boolean;
+  voiceChannel?: Channel;
   isLive?: boolean;
 }) {
   const [iconProps, rest] = splitProps(props, [
@@ -144,6 +175,7 @@ function CommonUser(props: {
             user={user().user!}
             member={user().member}
             inVoice={rest.isLive}
+            voiceChannel={rest.voiceChannel}
           />
         ),
       }}
