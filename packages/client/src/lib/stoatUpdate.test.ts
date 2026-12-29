@@ -72,6 +72,7 @@ interface SetupOptions {
   desktopVersion?: string;
   channelAnswer?: StoatChannelInfo;
   channelResult?: StoatChannelResult;
+  restartImpl?: () => void;
   setChannelImpl?: (
     channel: "main" | "prerelease",
   ) => Promise<StoatChannelResult>;
@@ -106,7 +107,9 @@ function setup(options: SetupOptions = {}): Setup {
   const state = vi.fn(() =>
     Promise.resolve(options.initial ?? IDLE),
   ) as StoatUpdateBridge["state"];
-  const restart = vi.fn() as StoatUpdateBridge["restart"];
+  const restart = vi.fn(
+    options.restartImpl ?? (() => {}),
+  ) as StoatUpdateBridge["restart"];
   const openLog = vi.fn() as StoatUpdateBridge["openLog"];
   const check = vi.fn() as StoatUpdateBridge["check"];
   const channel = (options.channelImpl ??
@@ -399,6 +402,113 @@ describe("clicks", () => {
 function s_openLog(_emit: (next: StoatUpdateState) => void) {
   return 0;
 }
+
+describe("the busy pill state", () => {
+  test("keeps Starting… across the 1 s render ticks", async () => {
+    const s = setup({ initial: { phase: "downloaded", latest: "1.6.7" } });
+    await flush();
+
+    pill()!.click();
+    expect(s.restart).toBeCalledTimes(1);
+    expect(pill()!.getAttribute("data-busy")).toBe("1");
+    expect(label()!.textContent).toBe("Starting…");
+
+    // the click's window sits between two states: the re-attach loop ticks and
+    // must not wipe the label back to the phase it is restarting for
+    vi.advanceTimersByTime(1100);
+    expect(pill()!.getAttribute("data-busy")).toBe("1");
+    expect(label()!.textContent).toBe("Starting…");
+    vi.advanceTimersByTime(1100);
+    expect(pill()!.getAttribute("data-busy")).toBe("1");
+    expect(label()!.textContent).toBe("Starting…");
+    expect(pill()!.getAttribute("data-phase")).toBe("downloaded");
+
+    // the tick left it spent: the second click still does not restart twice
+    pill()!.click();
+    expect(s.restart).toBeCalledTimes(1);
+
+    // the next state the shell publishes renders normally
+    s.emit({ phase: "installing", latest: "1.6.7" });
+    expect(pill()!.getAttribute("data-busy")).toBeNull();
+    expect(label()!.textContent).toBe("Installing 1.6.7…");
+    expect(pill()!.title).toBe(
+      "Stoat is closing to apply the update, then it reopens",
+    );
+    expect(overlay()).not.toBeNull();
+  });
+
+  test("keeps Starting… from every phase a click can start", async () => {
+    const cases: [StoatUpdateState, string][] = [
+      [{ phase: "downloaded", latest: "1.6.7" }, "Update 1.6.7"],
+      [
+        { phase: "failed", latest: "1.6.7", error: "boom" },
+        "Update failed 1.6.7 — retry",
+      ],
+      [{ phase: "checkerror", error: "feed down" }, "Update check failed"],
+    ];
+
+    for (const [next, text] of cases) {
+      const s = setup({ initial: next });
+      await flush();
+
+      expect(label()!.textContent).toBe(text);
+      pill()!.click();
+      expect(pill()!.getAttribute("data-busy")).toBe("1");
+      expect(label()!.textContent).toBe("Starting…");
+
+      vi.advanceTimersByTime(1100);
+      expect(pill()!.getAttribute("data-busy")).toBe("1");
+      expect(label()!.textContent).toBe("Starting…");
+
+      // a republished state, whatever it says, releases the pill
+      s.emit({ phase: "installing", latest: "1.6.7" });
+      expect(pill()!.getAttribute("data-busy")).toBeNull();
+      expect(label()!.textContent).toBe("Installing 1.6.7…");
+    }
+  });
+
+  test("clears when the shell republishes the same state", async () => {
+    const s = setup({ initial: { phase: "downloaded", latest: "1.6.7" } });
+    await flush();
+
+    pill()!.click();
+    expect(pill()!.getAttribute("data-busy")).toBe("1");
+
+    // the shell answers with the state it already had: still a new state
+    s.emit({ phase: "downloaded", latest: "1.6.7" });
+    expect(pill()!.getAttribute("data-busy")).toBeNull();
+    expect(label()!.textContent).toBe("Update 1.6.7");
+
+    vi.advanceTimersByTime(1500);
+    expect(pill()!.getAttribute("data-busy")).toBeNull();
+    expect(label()!.textContent).toBe("Update 1.6.7");
+  });
+
+  test("retries after a restart that throws synchronously", async () => {
+    const s = setup({
+      initial: { phase: "downloaded", latest: "1.6.7" },
+      restartImpl: () => {
+        throw new Error("boom");
+      },
+    });
+    await flush();
+
+    pill()!.click();
+    expect(s.restart).toBeCalledTimes(1);
+    // the click failed, so it must not stick on Starting…
+    expect(pill()!.getAttribute("data-busy")).toBeNull();
+    expect(label()!.textContent).toBe("Update 1.6.7");
+
+    vi.advanceTimersByTime(1500);
+    expect(pill()!.getAttribute("data-busy")).toBeNull();
+    expect(label()!.textContent).toBe("Update 1.6.7");
+
+    pill()!.click();
+    expect(s.restart).toBeCalledTimes(2);
+    expect(pill()!.getAttribute("data-busy")).toBeNull();
+    expect(label()!.textContent).toBe("Update 1.6.7");
+  });
+});
 
 describe("fades", () => {
   test("fades updated, uptodate and checkerror to idle", async () => {

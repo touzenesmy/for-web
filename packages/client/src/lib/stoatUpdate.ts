@@ -16,6 +16,10 @@
  *   checkerror -> red "Update check failed"  feed unreachable, fades, log in tooltip
  *   idle       -> nothing on screen
  *
+ * A click spends the pill: the label becomes "Starting…" and stays there until
+ * the shell publishes the next state, so the 1 s re-attach loop cannot render the
+ * phase it is restarting for back over it.
+ *
  * In a plain browser `window.native.update` does not exist, so installing is a
  * no-op and the web client keeps behaving exactly as before. `index.tsx` imports
  * this module for the side effect, so the entry build carries the UI and the
@@ -116,6 +120,10 @@ export function installStoatUpdate(): void {
   let rollback = false;
   let current = "";
   let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+  // the click's window: onClick spends the pill, and it stays spent until the
+  // shell publishes a new state, so the 1 s re-attach loop cannot wipe the
+  // "Starting…" label back to the phase the click is restarting for
+  let pillBusy = false;
 
   const name = () => (latest ? " " + latest : "");
   const channelWord = (c: string) =>
@@ -201,6 +209,7 @@ export function installStoatUpdate(): void {
       return;
     if (el.hasAttribute("data-busy")) return;
     el.setAttribute("data-busy", "1");
+    pillBusy = true;
     const l = el.querySelector(".stoat-update-label");
     if (l) l.textContent = "Starting…";
     try {
@@ -208,7 +217,15 @@ export function installStoatUpdate(): void {
         if (api.openLog) api.openLog();
       } else api.restart(); // downloaded, failed (restart into the installed build)
     } catch {
-      // a bridge that throws synchronously must not break the click
+      // a bridge that throws synchronously must not break the click: clear the
+      // spent pill so the phase label comes back and the next click retries
+      // instead of staying on "Starting…" forever
+      pillBusy = false;
+      try {
+        render();
+      } catch {
+        // the re-attach loop re-renders, so a failed reset is not fatal
+      }
     }
   }
 
@@ -270,7 +287,8 @@ export function installStoatUpdate(): void {
     const el = ensureButton();
     if (!el) return;
     el.setAttribute("data-phase", phase);
-    el.removeAttribute("data-busy");
+    if (pillBusy) el.setAttribute("data-busy", "1");
+    else el.removeAttribute("data-busy");
     const label = el.querySelector(".stoat-update-label");
 
     if (phase === "idle") {
@@ -301,7 +319,9 @@ export function installStoatUpdate(): void {
                     : phase === "downloaded" && rollback
                       ? "Update" + name() + " (rollback)"
                       : "Update" + name();
-    if (label) label.textContent = text;
+    // a spent pill keeps its "Starting…" label; `text` is what it falls back to
+    // once a state arrives
+    if (label) label.textContent = pillBusy ? "Starting…" : text;
 
     const hint =
       phase === "downloaded"
@@ -335,6 +355,9 @@ export function installStoatUpdate(): void {
 
   function apply(next: StoatUpdateState) {
     if (!next) return;
+    // a state from the shell is the end of the click's window: whatever the pill
+    // said about starting, this phase renders on its own from here
+    pillBusy = false;
     // a download has no version yet: Windows' event carries none, and showing a
     // stale one ("Downloading 1.6.29" while 1.6.31 arrives) is worse than the
     // plain text
