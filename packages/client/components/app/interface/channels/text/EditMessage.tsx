@@ -32,11 +32,15 @@ export function EditMessage(props: { message: Message }) {
     const content = state.draft.editingMessageContent;
 
     if (content?.length) {
-      state.draft._setNodeReplacement?.(["_focus"]); // focus message box
       if (content === props.message.content) {
+        // unchanged text has nothing to save, so drop the edit instead of leaving the editor
+        // open with the focus already moved to the message box
+        state.draft.setEditingMessage(undefined);
+        state.draft._setNodeReplacement?.(["_focus"]); // focus message box
         return;
       }
 
+      state.draft._setNodeReplacement?.(["_focus"]); // focus message box
       change.mutate(content);
     } else if (isOpen("delete_message")) {
       void props.message.delete();
