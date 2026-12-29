@@ -508,6 +508,34 @@ describe("the busy pill state", () => {
     expect(pill()!.getAttribute("data-busy")).toBeNull();
     expect(label()!.textContent).toBe("Update 1.6.7");
   });
+
+  test("busy does not swallow the right-click log", async () => {
+    const s = setup({
+      initial: { phase: "failed", latest: "1.6.7", error: "boom" },
+    });
+    await flush();
+
+    pill()!.click();
+    expect(s.restart).toBeCalledTimes(1);
+    expect(pill()!.getAttribute("data-busy")).toBe("1");
+
+    // the busy style dims the pill and shows progress; only installing and
+    // updated disable pointer events, so a right-click still reaches the
+    // contextmenu handler (and opens the log) after a retry click
+    const css =
+      document.getElementById("stoat-update-style")?.textContent || "";
+    expect(css).toContain(
+      "#" + ID + "[data-busy]{opacity:.75;cursor:progress}",
+    );
+    expect(css).not.toMatch(
+      new RegExp("#" + ID + "\\[data-busy\\][^{]*\\{[^}]*pointer-events:none"),
+    );
+
+    const ev = new Event("contextmenu", { cancelable: true });
+    pill()!.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(s.openLog).toBeCalledTimes(1);
+  });
 });
 
 describe("fades", () => {

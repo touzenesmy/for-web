@@ -148,7 +148,8 @@ export function installStoatUpdate(): void {
       ":hover{background:#36393f;border-color:rgba(255,255,255,.24)}" +
       "#" +
       ID +
-      "[data-busy],#" +
+      "[data-busy]{opacity:.75;cursor:progress}" +
+      "#" +
       ID +
       "[data-phase=installing],#" +
       ID +
