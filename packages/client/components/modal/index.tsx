@@ -13,6 +13,7 @@ import type { MFA, MFATicket } from "@stoat/lib";
 import { Keybind, KeybindAction } from "@revolt/keybinds";
 import { dismissFloatingElements } from "@revolt/ui";
 
+import { ModalHistory } from "./modalHistory";
 import { RenderModal } from "./modals";
 import { Modals } from "./types";
 
@@ -41,6 +42,13 @@ export class ModalController {
   setModals: SetStoreFunction<ActiveModal[]>;
 
   /**
+   * One browser-history entry while any modal is open, so the phone/browser
+   * Back button closes the modal stack instead of navigating underneath it or
+   * leaving the app.
+   */
+  private readonly history = new ModalHistory(() => this.closeAll());
+
+  /**
    * Construct controller
    */
   constructor() {
@@ -65,6 +73,7 @@ export class ModalController {
         props,
       },
     ]);
+    this.history.open();
     dismissFloatingElements();
     // after modal commits to DOM,
     // we can begin animations!
@@ -106,6 +115,7 @@ export class ModalController {
    */
   remove = (id: string) => {
     this.setModals((entry) => entry.id === id, "show", false);
+    if (!this.modals.some((entry) => entry.show)) this.history.close();
 
     setTimeout(() => {
       this.setModals(this.modals.filter((entry) => entry.id !== id));
