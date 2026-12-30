@@ -9,6 +9,14 @@
  * a join that has not reached the SFU yet is never dropped, and the local user's own
  * entry is left to the voice state logic.
  *
+ * The payload also answers which guilds the roster covered, `servers`: a channel is
+ * only trimmed when its own guild is one of them, because the endpoint lists the
+ * rooms of the guilds the caller moderates and a moderator of one guild never trims
+ * another guild's channels. A channel whose `serverId` is missing or uncovered is
+ * skipped entirely — no miss counted, no deletion — and a payload that carries no
+ * `servers` array at all (an older backend) removes nothing: the coverage is unknown,
+ * so the pass fails safe.
+ *
  * The patch is a section of one bundle: the 5-minute interval the patch armed at the
  * end of the section is armed by the factory, and `dispose()` clears it, the hook timer
  * and the visibility listener too. A hook arms its pass through one tracked handle, so a
@@ -86,6 +94,7 @@ interface StoatRosterRoom {
 interface StoatRosterChannel {
   id?: string;
   _id?: string;
+  serverId?: string;
   voiceParticipants?: Map<string, unknown> | null;
 }
 
@@ -148,6 +157,20 @@ const roomsOf = (payload: unknown): StoatRosterRoom[] => {
   );
 };
 
+/**
+ * The guild ids the roster covered, or null when the payload carries no `servers`
+ * array: an older backend says nothing about coverage, and a pass that does not know
+ * what it covered trims nothing.
+ */
+const serversOf = (payload: unknown): Set<string> | null => {
+  if (typeof payload !== "object" || payload === null) return null;
+  const servers = (payload as Record<string, unknown>)["servers"];
+  if (!Array.isArray(servers)) return null;
+  return new Set(
+    servers.filter((server): server is string => typeof server === "string"),
+  );
+};
+
 /** The ids of one room's users */
 const idsOf = (users: unknown): Set<string> => {
   const ids = new Set<string>();
@@ -198,17 +221,22 @@ export function createStoatRosterResync(
         body: undefined,
       });
       if (!res.ok) return { error: res.status };
+      const payload = await res.json();
       const live = new Map<string, Set<string>>();
-      for (const room of roomsOf(await res.json())) {
+      for (const room of roomsOf(payload)) {
         const channel = typeof room.channel === "string" ? room.channel : "";
         live.set(channel, idsOf(room.users));
       }
+      const covered = serversOf(payload);
+      if (!covered) return { removed: 0 };
       const me = userId();
       let removed = 0;
       for (const channel of roster()) {
         const cid = channel.id || channel._id || "";
         const set = channel.voiceParticipants;
         if (!set || !set.size) continue;
+        const sid = channel.serverId || "";
+        if (!sid || !covered.has(sid)) continue;
         const here = live.get(cid) ?? new Set<string>();
         for (const uid of [...set.keys()]) {
           if (uid === me) continue;

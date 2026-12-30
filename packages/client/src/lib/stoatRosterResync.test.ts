@@ -3,9 +3,10 @@
  *
  * The roster resync against injected globals, timers, document, store and GET:
  * the shape of the pass and the `{error}` a non-ok status or a throw carries, the
- * two misses a ghost needs before it is dropped, the local user the pass spares,
- * the `connected` hook and the `visibilitychange` hook, the 5-minute cadence, and
- * what `dispose()` unwinds.
+ * two misses a ghost needs before it is dropped, the guild coverage the `servers`
+ * field answers — a channel is only trimmed when its own guild is in it — the local
+ * user the pass spares, the `connected` hook and the `visibilitychange` hook, the
+ * 5-minute cadence, and what `dispose()` unwinds.
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -28,6 +29,7 @@ const STATE = "/voice-admin/state";
 interface RosterChannel {
   id?: string;
   _id?: string;
+  serverId?: string;
   voiceParticipants: Map<string, unknown> | null;
 }
 
@@ -69,6 +71,7 @@ interface Harness {
   globals: StoatVoiceAdminGlobals;
   posts: Array<{ url: string; init: StoatVoiceAdminRequestInit }>;
   rooms: unknown[];
+  servers: unknown;
   channels: RosterChannel[];
   binds: Array<[string, (...args: unknown[]) => void]>;
   traces: Array<[string, Record<string, unknown> | undefined]>;
@@ -79,6 +82,7 @@ interface Harness {
 const createHarness = (
   parts: {
     rooms?: unknown[];
+    servers?: unknown;
     channels?: RosterChannel[];
     ok?: boolean;
     status?: number;
@@ -92,6 +96,7 @@ const createHarness = (
   const binds: Array<[string, (...args: unknown[]) => void]> = [];
   const traces: Array<[string, Record<string, unknown> | undefined]> = [];
   const rooms: unknown[] = parts.rooms ?? [];
+  const servers: unknown = parts.servers ?? ["s1"];
   const channels: RosterChannel[] = parts.channels ?? [];
 
   vi.useFakeTimers();
@@ -116,7 +121,7 @@ const createHarness = (
     fetch: (url, init) => {
       posts.push({ url, init });
       if (parts.fetchThrows) throw new Error("boom");
-      const body = parts.body === undefined ? { rooms } : parts.body;
+      const body = parts.body === undefined ? { rooms, servers } : parts.body;
       return Promise.resolve({
         ok: parts.ok ?? true,
         status: parts.status ?? 200,
@@ -128,7 +133,7 @@ const createHarness = (
     },
   });
 
-  return { globals, posts, rooms, channels, binds, traces, resync };
+  return { globals, posts, rooms, servers, channels, binds, traces, resync };
 };
 
 /** The tab the visibility hook listens on */
@@ -164,7 +169,9 @@ describe("the pass", () => {
 
   test("a live participant is kept and nothing is traced", async () => {
     const { channels, traces, resync } = createHarness({
-      channels: [{ id: "ch1", voiceParticipants: new Map([["u1", {}]]) }],
+      channels: [
+        { id: "ch1", serverId: "s1", voiceParticipants: new Map([["u1", {}]]) },
+      ],
       rooms: [{ channel: "ch1", users: [{ id: "u1" }] }],
     });
 
@@ -175,7 +182,9 @@ describe("the pass", () => {
 
   test("a ghost survives one miss and is dropped on the second", async () => {
     const { channels, traces, rooms, resync } = createHarness({
-      channels: [{ id: "ch1", voiceParticipants: new Map([["u1", {}]]) }],
+      channels: [
+        { id: "ch1", serverId: "s1", voiceParticipants: new Map([["u1", {}]]) },
+      ],
     });
 
     expect(await resync.resync()).toEqual({ removed: 0 });
@@ -193,6 +202,7 @@ describe("the pass", () => {
       channels: [
         {
           id: "ch1",
+          serverId: "s1",
           voiceParticipants: new Map([
             ["me", {}],
             ["u1", {}],
@@ -213,12 +223,13 @@ describe("the pass", () => {
       channels: [
         {
           id: "ch1",
+          serverId: "s1",
           voiceParticipants: new Map([
             ["u1", {}],
             ["u2", {}],
           ]),
         },
-        { id: "ch2", voiceParticipants: new Map([["u3", {}]]) },
+        { id: "ch2", serverId: "s1", voiceParticipants: new Map([["u3", {}]]) },
       ],
       rooms: [{ channel: "ch1", users: [{ id: "u1" }] }],
     });
@@ -235,13 +246,108 @@ describe("the pass", () => {
   test("a channel with no roster is skipped", async () => {
     const { channels, resync } = createHarness({
       channels: [
-        { id: "ch1", voiceParticipants: new Map() },
-        { id: "ch2", voiceParticipants: null },
+        { id: "ch1", serverId: "s1", voiceParticipants: new Map() },
+        { id: "ch2", serverId: "s1", voiceParticipants: null },
       ],
     });
 
     expect(await resync.resync()).toEqual({ removed: 0 });
     expect(channels).toHaveLength(2);
+  });
+});
+
+describe("the covered servers", () => {
+  test("a channel whose guild the roster did not cover keeps its participants", async () => {
+    const { channels, traces, resync } = createHarness({
+      channels: [
+        {
+          id: "ch2",
+          serverId: "s2",
+          voiceParticipants: new Map([["u1", {}]]),
+        },
+      ],
+      rooms: [{ channel: "ch2" }],
+      servers: ["s1"],
+    });
+
+    await resync.resync();
+
+    expect(await resync.resync()).toEqual({ removed: 0 });
+    expect(channels[0].voiceParticipants?.has("u1")).toBe(true);
+    expect(traces).toEqual([]);
+  });
+
+  test("a channel with no serverId is never trimmed", async () => {
+    const { channels, traces, resync } = createHarness({
+      channels: [{ id: "ch1", voiceParticipants: new Map([["u1", {}]]) }],
+      rooms: [{ channel: "ch1" }],
+      servers: ["s1"],
+    });
+
+    await resync.resync();
+
+    expect(await resync.resync()).toEqual({ removed: 0 });
+    expect(channels[0].voiceParticipants?.has("u1")).toBe(true);
+    expect(traces).toEqual([]);
+  });
+
+  test("a payload with no servers field removes nothing, over two passes", async () => {
+    const { channels, traces, resync } = createHarness({
+      channels: [
+        {
+          id: "ch1",
+          serverId: "s1",
+          voiceParticipants: new Map([["u1", {}]]),
+        },
+      ],
+      body: { rooms: [{ channel: "ch1" }] },
+    });
+
+    expect(await resync.resync()).toEqual({ removed: 0 });
+
+    expect(await resync.resync()).toEqual({ removed: 0 });
+    expect(channels[0].voiceParticipants?.has("u1")).toBe(true);
+    expect(traces).toEqual([]);
+  });
+
+  test("a servers field that is not an array removes nothing, over two passes", async () => {
+    const { channels, traces, resync } = createHarness({
+      channels: [
+        {
+          id: "ch1",
+          serverId: "s1",
+          voiceParticipants: new Map([["u1", {}]]),
+        },
+      ],
+      rooms: [{ channel: "ch1" }],
+      servers: "nope",
+    });
+
+    await resync.resync();
+
+    expect(await resync.resync()).toEqual({ removed: 0 });
+    expect(channels[0].voiceParticipants?.has("u1")).toBe(true);
+    expect(traces).toEqual([]);
+  });
+
+  test("servers: [] trims nothing", async () => {
+    const { channels, traces, resync } = createHarness({
+      channels: [
+        {
+          id: "ch1",
+          serverId: "s1",
+          voiceParticipants: new Map([["u1", {}]]),
+        },
+      ],
+      rooms: [{ channel: "ch1" }],
+      servers: [],
+    });
+
+    await resync.resync();
+
+    expect(await resync.resync()).toEqual({ removed: 0 });
+    expect(channels[0].voiceParticipants?.has("u1")).toBe(true);
+    expect(traces).toEqual([]);
   });
 });
 
@@ -266,14 +372,18 @@ describe("the reply", () => {
 
   test("a body with no rooms array drops nothing", async () => {
     const missing = createHarness({
-      channels: [{ id: "ch1", voiceParticipants: new Map([["u1", {}]]) }],
+      channels: [
+        { id: "ch1", serverId: "s1", voiceParticipants: new Map([["u1", {}]]) },
+      ],
     });
 
     expect(await missing.resync.resync()).toEqual({ removed: 0 });
 
     const { resync } = createHarness({
       body: { rooms: "nope" },
-      channels: [{ id: "ch1", voiceParticipants: new Map([["u1", {}]]) }],
+      channels: [
+        { id: "ch1", serverId: "s1", voiceParticipants: new Map([["u1", {}]]) },
+      ],
     });
 
     expect(await resync.resync()).toEqual({ removed: 0 });
@@ -281,7 +391,9 @@ describe("the reply", () => {
 
   test("rooms that are not objects are ignored", async () => {
     const { channels, resync } = createHarness({
-      channels: [{ id: "ch1", voiceParticipants: new Map([["u1", {}]]) }],
+      channels: [
+        { id: "ch1", serverId: "s1", voiceParticipants: new Map([["u1", {}]]) },
+      ],
       rooms: [null, 42, { channel: "ch1", users: [{ id: "u1" }] }],
     });
 
@@ -291,7 +403,9 @@ describe("the reply", () => {
 
   test("a user whose id is not a string is not live", async () => {
     const { channels, resync } = createHarness({
-      channels: [{ id: "ch1", voiceParticipants: new Map([["u1", {}]]) }],
+      channels: [
+        { id: "ch1", serverId: "s1", voiceParticipants: new Map([["u1", {}]]) },
+      ],
       rooms: [{ channel: "ch1", users: [{ id: 42 }, "u1", null] }],
     });
 
@@ -301,7 +415,7 @@ describe("the reply", () => {
 
   test("a channel with neither id nor _id still drops its ghost", async () => {
     const { channels, resync } = createHarness({
-      channels: [{ voiceParticipants: new Map([["u1", {}]]) }],
+      channels: [{ serverId: "s1", voiceParticipants: new Map([["u1", {}]]) }],
     });
 
     await resync.resync();
@@ -313,7 +427,11 @@ describe("the reply", () => {
   test("a roster that refuses to let the ghost go is not an error", async () => {
     const { traces, resync } = createHarness({
       channels: [
-        { id: "ch1", voiceParticipants: new SealedRoster([["u1", {}]]) },
+        {
+          id: "ch1",
+          serverId: "s1",
+          voiceParticipants: new SealedRoster([["u1", {}]]),
+        },
       ],
     });
 
@@ -341,7 +459,7 @@ describe("the connected hook", () => {
         return Promise.resolve({
           ok: true,
           status: 200,
-          json: () => Promise.resolve({ rooms: [] }),
+          json: () => Promise.resolve({ rooms: [], servers: ["s1"] }),
         });
       },
     });
