@@ -75,6 +75,10 @@ vi.mock("@revolt/client/NotificationsWorker", () => ({
   NotificationsWorker: () => h("span", { "data-probe": "notifications" }),
 }));
 
+vi.mock("@revolt/common", () => ({
+  useDevice: () => ({ layout: () => "desktop" }),
+}));
+
 vi.mock("@revolt/modal", () => ({
   useModals: () => ({
     openModal: () => undefined,
@@ -159,6 +163,22 @@ vi.mock("./interface/Sidebar", () => ({
  * The service worker registration the interface asks about, answered with no update pending.
  */
 vi.mock("./serviceWorkerInterface", () => ({ pendingUpdate: () => false }));
+
+/**
+ * jsdom implements no `matchMedia`; the interface wires its narrow-viewport query
+ * through one, so the test hands it a stub that never matches: the sidebar stays
+ * open, the way it does on a wide desktop.
+ */
+window.matchMedia = ((query: string) => ({
+  matches: false,
+  media: query,
+  onchange: null,
+  addListener: () => undefined,
+  removeListener: () => undefined,
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+  dispatchEvent: () => false,
+})) as unknown as typeof window.matchMedia;
 
 /**
  * Every render, so a test can tear the interface down with its effects.

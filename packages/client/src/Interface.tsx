@@ -18,6 +18,7 @@ import { useClient, useClientLifecycle } from "@revolt/client";
 import { ConnectionStatus } from "@revolt/client/ConnectionStatus";
 import { State } from "@revolt/client/Controller";
 import { NotificationsWorker } from "@revolt/client/NotificationsWorker";
+import { useDevice } from "@revolt/common";
 import { useModals } from "@revolt/modal";
 import {
   Navigate,
@@ -33,6 +34,7 @@ import { useLingui } from "@lingui/solid/macro";
 import { Keybind, KeybindAction } from "@revolt/keybinds";
 import { SlideDrawer } from "../components/ui/components/navigation/SlideDrawer";
 import { Sidebar } from "./interface/Sidebar";
+import { NARROW_SIDEBAR_QUERY } from "./lib/narrowSidebar";
 import { pendingUpdate } from "./serviceWorkerInterface";
 
 /**
@@ -42,6 +44,7 @@ const Interface = (props: { children: JSX.Element }) => {
   const state = useState();
   const client = useClient();
   const snackbar = useSnackbar();
+  const dev = useDevice();
 
   const { t } = useLingui();
   const { openModal, modals, remove } = useModals();
@@ -122,6 +125,25 @@ const Interface = (props: { children: JSX.Element }) => {
   onCleanup(() => {
     sDrawer?.delete();
     state.setAppDrawer((sDrawer = undefined));
+  });
+
+  //Auto-collapse the channel sidebar when the viewport is too narrow to hold the
+  //rail, channel list and main side by side: below the threshold the voice call
+  //card covers the sidebar and the channel list crushes main. Below the phone
+  //breakpoint the drawer owns the layout, so rstLayout governs there.
+  const narrowMedia = window.matchMedia(NARROW_SIDEBAR_QUERY);
+  const [narrowViewport, setNarrowViewport] = createSignal(narrowMedia.matches);
+  narrowMedia.onchange = () => setNarrowViewport(narrowMedia.matches);
+  onCleanup(() => {
+    narrowMedia.onchange = null;
+  });
+  createEffect(() => {
+    if (dev.layout() === "phone") return;
+    state.layout.setSectionState(
+      LAYOUT_SECTIONS.PRIMARY_SIDEBAR,
+      narrowViewport() ? false : true,
+      true,
+    );
   });
 
   return (
