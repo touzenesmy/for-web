@@ -34,7 +34,7 @@ import { useLingui } from "@lingui/solid/macro";
 import { Keybind, KeybindAction } from "@revolt/keybinds";
 import { SlideDrawer } from "../components/ui/components/navigation/SlideDrawer";
 import { Sidebar } from "./interface/Sidebar";
-import { NARROW_SIDEBAR_QUERY } from "./lib/narrowSidebar";
+import { narrowSidebar } from "./lib/narrowSidebar";
 import { pendingUpdate } from "./serviceWorkerInterface";
 
 /**
@@ -131,19 +131,28 @@ const Interface = (props: { children: JSX.Element }) => {
   //rail, channel list and main side by side: below the threshold the voice call
   //card covers the sidebar and the channel list crushes main. Below the phone
   //breakpoint the drawer owns the layout, so rstLayout governs there.
-  const narrowMedia = window.matchMedia(NARROW_SIDEBAR_QUERY);
-  const [narrowViewport, setNarrowViewport] = createSignal(narrowMedia.matches);
-  narrowMedia.onchange = () => setNarrowViewport(narrowMedia.matches);
-  onCleanup(() => {
-    narrowMedia.onchange = null;
-  });
+  let autoCollapsed = false;
+  const [narrowViewport, setNarrowViewport] = createSignal(
+    narrowSidebar(window.innerWidth),
+  );
+  const onResize = () => setNarrowViewport(narrowSidebar(window.innerWidth));
+  window.addEventListener("resize", onResize);
+  onCleanup(() => window.removeEventListener("resize", onResize));
   createEffect(() => {
     if (dev.layout() === "phone") return;
-    state.layout.setSectionState(
-      LAYOUT_SECTIONS.PRIMARY_SIDEBAR,
-      narrowViewport() ? false : true,
-      true,
-    );
+    if (narrowViewport()) {
+      if (state.layout.getSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true)) {
+        autoCollapsed = true;
+        state.layout.setSectionState(
+          LAYOUT_SECTIONS.PRIMARY_SIDEBAR,
+          false,
+          true,
+        );
+      }
+    } else if (autoCollapsed) {
+      autoCollapsed = false;
+      state.layout.setSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true, true);
+    }
   });
 
   return (

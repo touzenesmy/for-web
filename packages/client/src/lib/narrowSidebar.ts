@@ -6,9 +6,9 @@
  * channel sidebar, and the channel list crushes main to a sliver. The sidebar
  * collapses itself below the threshold and the header's toggle opens it back up.
  *
- * The width predicate is the decision; `NARROW_SIDEBAR_QUERY` is the media-query
- * twin `Interface.tsx` wires to the same breakpoint, so the signal and the CSS can
- * never disagree.
+ * `Interface.tsx` wires `narrowSidebar` directly to `window.innerWidth` on mount and
+ * on every `resize` event, so the predicate is the single source of truth for the
+ * viewport width the collapse decision uses.
  */
 
 /** Viewport width in pixels the sidebar needs to stay open */
