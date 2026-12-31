@@ -1,7 +1,7 @@
 import { JSX, Match, Show, Switch } from "solid-js";
 
 import { useLingui } from "@lingui/solid/macro";
-import { cva } from "styled-system/css";
+import { css, cva } from "styled-system/css";
 import { styled } from "styled-system/jsx";
 
 import { useMessage } from "@revolt/app";
@@ -523,7 +523,7 @@ export function MessageContainer(props: Props) {
                       />
                     }
                   >
-                    (edited)
+                    <span class={css({ userSelect: "none" })}>(edited)</span>
                   </Show>
                 </div>
               </Match>
@@ -586,6 +586,7 @@ export function MessageContainer(props: Props) {
                     <span
                       data-component="message"
                       data-part="edited"
+                      class={css({ userSelect: "none" })}
                       use:floating={{
                         tooltip: {
                           placement: "top",
