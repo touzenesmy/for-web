@@ -49,19 +49,19 @@ const [loggedIn, setLoggedIn] = createSignal(true);
 const paths: string[] = [];
 
 /**
- * The layout store the interface reads and writes. The tests drive `PRIMARY_SIDEBAR` between
+ * The layout store the interface reads and writes, backed by a signal so a write re-runs a
+ * tracking effect the way the real store's proxy does. The tests drive `PRIMARY_SIDEBAR` between
  * collapsed and open to watch the auto-collapse effect react the way it does in the browser.
  */
 function createSidebarState() {
-  const sections: Record<string, boolean> = {
+  const [sections, setSections] = createSignal<Record<string, boolean>>({
     PRIMARY_SIDEBAR: true,
     MEMBER_SIDEBAR: true,
-  };
+  });
   return {
-    getSectionState: (key: string) => sections[key],
-    setSectionState: (key: string, value: boolean) => {
-      sections[key] = value;
-    },
+    getSectionState: (key: string) => sections()[key],
+    setSectionState: (key: string, value: boolean) =>
+      setSections((current) => ({ ...current, [key]: value })),
     setLastActivePath: (path: string) => paths.push(path),
     pushRecentChannel: () => undefined,
   };
@@ -178,22 +178,6 @@ vi.mock("./interface/Sidebar", () => ({
  * The service worker registration the interface asks about, answered with no update pending.
  */
 vi.mock("./serviceWorkerInterface", () => ({ pendingUpdate: () => false }));
-
-/**
- * jsdom implements no `matchMedia`; the interface wires its narrow-viewport query
- * through one, so the test hands it a stub that never matches: the sidebar stays
- * open, the way it does on a wide desktop.
- */
-window.matchMedia = ((query: string) => ({
-  matches: false,
-  media: query,
-  onchange: null,
-  addListener: () => undefined,
-  removeListener: () => undefined,
-  addEventListener: () => undefined,
-  removeEventListener: () => undefined,
-  dispatchEvent: () => false,
-})) as unknown as typeof window.matchMedia;
 
 /**
  * The viewport width the interface measures on mount and on every resize. jsdom
@@ -342,6 +326,18 @@ describe("the narrow-viewport auto-collapse", () => {
     setViewportWidth(1179);
     renderInterface();
     expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+  });
+
+  test("a manual re-open at a narrow viewport stays open", () => {
+    setViewportWidth(960);
+    renderInterface();
+    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+
+    // The user clicks the header toggle at a narrow viewport: the write must not
+    // re-run the effect and collapse it straight back down.
+    sidebarState.setSectionState("PRIMARY_SIDEBAR", true);
+
+    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(true);
   });
 
   test("crossing back to wide re-opens only what the effect collapsed", () => {

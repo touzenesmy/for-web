@@ -14,9 +14,6 @@
 /** Viewport width in pixels the sidebar needs to stay open */
 export const NARROW_SIDEBAR_WIDTH = 1180;
 
-/** Media query for the narrow-desktop range: matches whenever the viewport is narrower than the width the sidebar needs */
-export const NARROW_SIDEBAR_QUERY = `(max-width: ${NARROW_SIDEBAR_WIDTH - 1}px)`;
-
 /**
  * Whether a viewport width is too narrow for the rail, channel sidebar and main to
  * sit side by side. Fail-open: a zero, negative, NaN or infinite width keeps the

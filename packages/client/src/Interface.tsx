@@ -6,6 +6,7 @@ import {
   on,
   onCleanup,
   Switch,
+  untrack,
 } from "solid-js";
 
 import { Server } from "@stoat/lib";
@@ -141,7 +142,14 @@ const Interface = (props: { children: JSX.Element }) => {
   createEffect(() => {
     if (dev.layout() === "phone") return;
     if (narrowViewport()) {
-      if (state.layout.getSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true)) {
+      //Read the current state untracked: the effect must follow only the layout and
+      //the viewport, never the section it writes, or a manual re-open at a narrow
+      //viewport would re-run the effect and collapse it straight back down.
+      if (
+        untrack(() =>
+          state.layout.getSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true),
+        )
+      ) {
         autoCollapsed = true;
         state.layout.setSectionState(
           LAYOUT_SECTIONS.PRIMARY_SIDEBAR,

@@ -7,11 +7,7 @@
  */
 import { describe, expect, test } from "vitest";
 
-import {
-  NARROW_SIDEBAR_QUERY,
-  NARROW_SIDEBAR_WIDTH,
-  narrowSidebar,
-} from "./narrowSidebar";
+import { NARROW_SIDEBAR_WIDTH, narrowSidebar } from "./narrowSidebar";
 
 describe("the narrow sidebar decision", () => {
   test("the width the probe measured as the fit control stays open", () => {
@@ -42,9 +38,5 @@ describe("the narrow sidebar decision", () => {
     expect(narrowSidebar(-1)).toBe(false);
     expect(narrowSidebar(NaN)).toBe(false);
     expect(narrowSidebar(Infinity)).toBe(false);
-  });
-
-  test("the media query twin matches one pixel under the width", () => {
-    expect(NARROW_SIDEBAR_QUERY).toBe("(max-width: 1179px)");
   });
 });
