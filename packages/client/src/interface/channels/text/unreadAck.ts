@@ -11,21 +11,26 @@
  * @param state.atEnd Whether the channel is positioned at its end
  * @param state.messageId The message id highlighted by the current route
  * @param state.mentionedIds Message ids the user was mentioned in
+ * @param state.focused Whether the window has focus (acknowledging an unfocused
+ *   window would mark the channel read without the user looking at it)
  */
 export function shouldAckMention({
   unread,
   atEnd,
   messageId,
   mentionedIds,
+  focused,
 }: {
   unread: boolean;
   atEnd: boolean;
   messageId: string | undefined;
   mentionedIds: Iterable<string> | undefined;
+  focused: boolean;
 }): boolean {
   return (
     unread &&
     !atEnd &&
+    focused &&
     messageId !== undefined &&
     mentionedIds !== undefined &&
     [...mentionedIds].includes(messageId)
@@ -33,23 +38,24 @@ export function shouldAckMention({
 }
 
 /**
- * Whether the "new messages" anchor should be cleared once a channel is no
- * longer unread.
+ * Whether the "new messages" bar should show for the current read state.
  *
- * The anchor is set when a channel is entered while unread and only cleared by
- * dismissing it, jumping to the end, or re-entering the channel as read. When
- * the channel is marked as read while the anchor is still showing, the bar
- * would otherwise stay on screen until it is dismissed.
+ * The anchor (`lastId`) is kept as the divider anchor for the whole visit — the
+ * unread divider marks where the new messages start, and the bar points at the
+ * same message. The bar's own visibility follows the read state: while the
+ * channel is unread the bar shows; once the channel is marked read the bar
+ * clears by itself, without dropping the anchor (which would also remove the
+ * unread divider in the normal flow).
  *
  * @param state.unread Whether the channel is currently unread
  * @param state.anchor The last unread message id the bar points at
  */
-export function shouldClearAnchor({
+export function shouldShowBar({
   unread,
   anchor,
 }: {
   unread: boolean;
   anchor: string | undefined;
 }): boolean {
-  return !unread && anchor !== undefined;
+  return unread && anchor !== undefined;
 }

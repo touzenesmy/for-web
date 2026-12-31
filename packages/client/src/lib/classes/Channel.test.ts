@@ -68,4 +68,32 @@ describe("Channel", () => {
       `/channels/${CHANNEL}/ack/${LATEST}`,
     );
   });
+
+  test("acknowledging at a message stops the read position at that message", async () => {
+    const { channel, client } = setup(OLDER, [MENTION]);
+
+    await channel.ack(MENTION, true);
+
+    expect(channel.unread).toBe(true);
+    expect(client.api.put).toHaveBeenCalledWith(
+      `/channels/${CHANNEL}/ack/${MENTION}`,
+    );
+  });
+
+  test("acknowledging at a message clears the mentions up to that message", async () => {
+    const { channel, channelUnreads } = setup(OLDER, [MENTION]);
+
+    await channel.ack(MENTION, true);
+
+    expect(channelUnreads.get(CHANNEL)!.messageMentionIds.size).toBe(0);
+  });
+
+  test("acknowledging at an older message still clears newer mentions", async () => {
+    const newer = "01MB5575PPS6VZR8NTFQN3WMWZ";
+    const { channel, channelUnreads } = setup(OLDER, [newer]);
+
+    await channel.ack(MENTION, true);
+
+    expect(channelUnreads.get(CHANNEL)!.messageMentionIds.size).toBe(0);
+  });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { shouldAckMention, shouldClearAnchor } from "./unreadAck";
+import { shouldAckMention, shouldShowBar } from "./unreadAck";
 
 const mentionedIds = new Set(["01MB07G6CQQVTQJT0M3HNSH8G9"]);
 const anchor = "01MAQC6MGBWN916BXDVNJ5BQD7";
@@ -13,6 +13,7 @@ describe("shouldAckMention", () => {
         atEnd: false,
         messageId: "01MB07G6CQQVTQJT0M3HNSH8G9",
         mentionedIds,
+        focused: true,
       }),
     ).toBe(true);
   });
@@ -24,6 +25,7 @@ describe("shouldAckMention", () => {
         atEnd: true,
         messageId: "01MB07G6CQQVTQJT0M3HNSH8G9",
         mentionedIds,
+        focused: true,
       }),
     ).toBe(false);
   });
@@ -35,6 +37,7 @@ describe("shouldAckMention", () => {
         atEnd: false,
         messageId: anchor,
         mentionedIds,
+        focused: true,
       }),
     ).toBe(false);
   });
@@ -46,6 +49,7 @@ describe("shouldAckMention", () => {
         atEnd: false,
         messageId: "01MB07G6CQQVTQJT0M3HNSH8G9",
         mentionedIds: undefined,
+        focused: true,
       }),
     ).toBe(false);
   });
@@ -57,21 +61,34 @@ describe("shouldAckMention", () => {
         atEnd: false,
         messageId: undefined,
         mentionedIds,
+        focused: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("is false when the window is unfocused", () => {
+    expect(
+      shouldAckMention({
+        unread: true,
+        atEnd: false,
+        messageId: "01MB07G6CQQVTQJT0M3HNSH8G9",
+        mentionedIds,
+        focused: false,
       }),
     ).toBe(false);
   });
 });
 
-describe("shouldClearAnchor", () => {
-  test("is true when the channel was just marked read with an anchor", () => {
-    expect(shouldClearAnchor({ unread: false, anchor })).toBe(true);
+describe("shouldShowBar", () => {
+  test("shows the bar while the channel is unread with an anchor", () => {
+    expect(shouldShowBar({ unread: true, anchor })).toBe(true);
+  });
+
+  test("hides the bar once the channel is marked read, keeping the anchor", () => {
+    expect(shouldShowBar({ unread: false, anchor })).toBe(false);
   });
 
   test("is false when there is no anchor", () => {
-    expect(shouldClearAnchor({ unread: false, anchor: undefined })).toBe(false);
-  });
-
-  test("is false while the channel is still unread", () => {
-    expect(shouldClearAnchor({ unread: true, anchor })).toBe(false);
+    expect(shouldShowBar({ unread: true, anchor: undefined })).toBe(false);
   });
 });

@@ -36,7 +36,7 @@ import {
   ListView2Update,
 } from "@revolt/ui/components/utils/ListView2";
 
-import { shouldRestoreScroll } from "@revolt/app/interface/channels/text/unreadAck";
+import { shouldRestoreCache } from "@revolt/app/interface/channels/text/unreadAck";
 
 import { CompositionInfo } from "./CompositionInfo";
 import { Message } from "./Message";
@@ -317,14 +317,12 @@ export function Messages(props: Props) {
       const existingState = cache!.unmanage(props.channel);
 
       // An unread channel with a cached position in the middle of its history
-      // lands at the end instead of restoring that position, so that the
-      // channel page can acknowledge it
-      const restoreScroll =
-        existingState &&
-        shouldRestoreScroll({
-          unread: props.channel.unread,
-          atEnd: existingState.atEnd,
-        });
+      // discards the cache instead of restoring it, so the normal fetch-at-end
+      // path runs and the channel page can acknowledge it
+      const restoreCache = shouldRestoreCache({
+        unread: props.channel.unread,
+        atEnd: existingState?.atEnd ?? true,
+      });
 
       if (!canReadHistory()) {
         collectedMessages = undefined;
@@ -336,7 +334,7 @@ export function Messages(props: Props) {
         return;
       }
 
-      const useExistingState = existingState && !nearby;
+      const useExistingState = existingState && !nearby && restoreCache;
 
       if (useExistingState) {
         messages = existingState.messages;
@@ -370,11 +368,9 @@ export function Messages(props: Props) {
         setStart(true);
       }
       // Apply existing state if present
-      else if (existingState) {
+      else if (existingState && restoreCache) {
         setStart(existingState.atStart);
-        setAtEndFor(
-          existingState.atEnd || !restoreScroll ? props.channel.id : "",
-        );
+        setAtEndFor(existingState.atEnd ? props.channel.id : "");
       }
 
       // Merge list with any new ones that have come in if we are at the end
@@ -399,7 +395,12 @@ export function Messages(props: Props) {
       setFetching();
 
       // If we're not at the end, restore scroll position
-      if (existingState && !existingState.atEnd && restoreScroll) {
+      if (
+        existingState &&
+        restoreCache &&
+        !existingState.atEnd &&
+        existingState.scrollTop !== undefined
+      ) {
         setTimeout(() =>
           findScrollContainer(listRef())?.scrollTo({
             top: existingState.scrollTop!,

@@ -38,7 +38,7 @@ import { MessageComposition } from "./Composition";
 import { isLargeServer } from "./largeServer";
 import { MemberSidebar } from "./MemberSidebar";
 import { TextSearchSidebar } from "./TextSearchSidebar";
-import { shouldAckMention, shouldClearAnchor } from "./unreadAck";
+import { shouldAckMention, shouldShowBar } from "./unreadAck";
 
 /**
  * State of the channel sidebar
@@ -130,15 +130,13 @@ export function TextChannel(props: ChannelPageProps) {
             atEnd,
             messageId,
             mentionedIds: client().channelUnreads.get(id)?.messageMentionIds,
+            focused: document.hasFocus(),
           })
         ) {
           // We were taken straight to a message we were mentioned in; the
-          // channel counts as read even though we are not at the end.
-          props.channel.ack();
-        } else if (shouldClearAnchor({ unread, anchor: lastId() })) {
-          // The channel was just marked as read while its anchor was still
-          // showing; drop the anchor so the bar clears by itself.
-          setLastId(undefined);
+          // read position stops at the mentioned message so newer messages
+          // stay unread, even though we are not at the end.
+          props.channel.ack(messageId);
         }
       },
     ),
@@ -146,8 +144,27 @@ export function TextChannel(props: ChannelPageProps) {
 
   // Mark as read on re-focus
   function onFocus() {
-    if (props.channel.unread && isAtEnd()) {
+    if (!props.channel.unread) return;
+
+    if (isAtEnd()) {
       props.channel.ack();
+      return;
+    }
+
+    // A permlink restored in an unfocused window never acknowledged; the
+    // mention may still be pending when the window regains focus
+    const messageId = highlightMessageId();
+    if (
+      shouldAckMention({
+        unread: true,
+        atEnd: false,
+        messageId,
+        mentionedIds: client().channelUnreads.get(props.channel.id)
+          ?.messageMentionIds,
+        focused: true,
+      })
+    ) {
+      props.channel.ack(messageId);
     }
   }
 
@@ -265,7 +282,14 @@ export function TextChannel(props: ChannelPageProps) {
               <BelowFloatingHeader>
                 <div>
                   <NewMessages
-                    lastId={lastId}
+                    lastId={() =>
+                      shouldShowBar({
+                        unread: props.channel.unread,
+                        anchor: lastId(),
+                      })
+                        ? lastId()
+                        : undefined
+                    }
                     jumpBack={() => navigate(lastId()!)}
                     dismiss={() => setLastId()}
                   />
