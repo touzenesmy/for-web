@@ -38,6 +38,7 @@ import { MessageComposition } from "./Composition";
 import { isLargeServer } from "./largeServer";
 import { MemberSidebar } from "./MemberSidebar";
 import { TextSearchSidebar } from "./TextSearchSidebar";
+import { shouldAckMention, shouldShowBar } from "./unreadAck";
 
 /**
  * State of the channel sidebar
@@ -99,8 +100,9 @@ export function TextChannel(props: ChannelPageProps) {
         id: props.channel.id,
         unread: props.channel.unread,
         atEnd: isAtEnd(),
+        messageId: highlightMessageId(),
       }),
-      ({ id, unread, atEnd }, prev) => {
+      ({ id, unread, atEnd, messageId }, prev) => {
         const entered = !prev || prev.id !== id;
 
         if (entered) {
@@ -122,6 +124,19 @@ export function TextChannel(props: ChannelPageProps) {
             // read location (taking away one second from the seed)
             setLastId(ulid(decodeTime(props.channel.lastMessageId!) - 1));
           }
+        } else if (
+          shouldAckMention({
+            unread,
+            atEnd,
+            messageId,
+            mentionedIds: client().channelUnreads.get(id)?.messageMentionIds,
+            focused: document.hasFocus(),
+          })
+        ) {
+          // We were taken straight to a message we were mentioned in; the
+          // read position stops at the mentioned message so newer messages
+          // stay unread, even though we are not at the end.
+          props.channel.ack(messageId);
         }
       },
     ),
@@ -129,8 +144,27 @@ export function TextChannel(props: ChannelPageProps) {
 
   // Mark as read on re-focus
   function onFocus() {
-    if (props.channel.unread && isAtEnd()) {
+    if (!props.channel.unread) return;
+
+    if (isAtEnd()) {
       props.channel.ack();
+      return;
+    }
+
+    // A permlink restored in an unfocused window never acknowledged; the
+    // mention may still be pending when the window regains focus
+    const messageId = highlightMessageId();
+    if (
+      shouldAckMention({
+        unread: true,
+        atEnd: false,
+        messageId,
+        mentionedIds: client().channelUnreads.get(props.channel.id)
+          ?.messageMentionIds,
+        focused: true,
+      })
+    ) {
+      props.channel.ack(messageId);
     }
   }
 
@@ -248,7 +282,14 @@ export function TextChannel(props: ChannelPageProps) {
               <BelowFloatingHeader>
                 <div>
                   <NewMessages
-                    lastId={lastId}
+                    lastId={() =>
+                      shouldShowBar({
+                        unread: props.channel.unread,
+                        anchor: lastId(),
+                      })
+                        ? lastId()
+                        : undefined
+                    }
                     jumpBack={() => navigate(lastId()!)}
                     dismiss={() => setLastId()}
                   />

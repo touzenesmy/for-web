@@ -36,6 +36,8 @@ import {
   ListView2Update,
 } from "@revolt/ui/components/utils/ListView2";
 
+import { shouldRestoreCache } from "@revolt/app/interface/channels/text/unreadAck";
+
 import { CompositionInfo } from "./CompositionInfo";
 import { Message } from "./Message";
 import { useMessageCache } from "./MessageCache";
@@ -314,6 +316,14 @@ export function Messages(props: Props) {
 
       const existingState = cache!.unmanage(props.channel);
 
+      // An unread channel with a cached position in the middle of its history
+      // discards the cache instead of restoring it, so the normal fetch-at-end
+      // path runs and the channel page can acknowledge it
+      const restoreCache = shouldRestoreCache({
+        unread: props.channel.unread,
+        atEnd: existingState?.atEnd ?? true,
+      });
+
       if (!canReadHistory()) {
         collectedMessages = undefined;
         batch(() => {
@@ -324,7 +334,7 @@ export function Messages(props: Props) {
         return;
       }
 
-      const useExistingState = existingState && !nearby;
+      const useExistingState = existingState && !nearby && restoreCache;
 
       if (useExistingState) {
         messages = existingState.messages;
@@ -358,7 +368,7 @@ export function Messages(props: Props) {
         setStart(true);
       }
       // Apply existing state if present
-      else if (existingState) {
+      else if (existingState && restoreCache) {
         setStart(existingState.atStart);
         setAtEndFor(existingState.atEnd ? props.channel.id : "");
       }
@@ -385,7 +395,12 @@ export function Messages(props: Props) {
       setFetching();
 
       // If we're not at the end, restore scroll position
-      if (existingState && !existingState.atEnd) {
+      if (
+        existingState &&
+        restoreCache &&
+        !existingState.atEnd &&
+        existingState.scrollTop !== undefined
+      ) {
         setTimeout(() =>
           findScrollContainer(listRef())?.scrollTo({
             top: existingState.scrollTop!,
