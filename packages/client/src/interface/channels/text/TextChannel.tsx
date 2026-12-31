@@ -38,6 +38,7 @@ import { MessageComposition } from "./Composition";
 import { isLargeServer } from "./largeServer";
 import { MemberSidebar } from "./MemberSidebar";
 import { TextSearchSidebar } from "./TextSearchSidebar";
+import { shouldAckMention, shouldClearAnchor } from "./unreadAck";
 
 /**
  * State of the channel sidebar
@@ -99,8 +100,9 @@ export function TextChannel(props: ChannelPageProps) {
         id: props.channel.id,
         unread: props.channel.unread,
         atEnd: isAtEnd(),
+        messageId: highlightMessageId(),
       }),
-      ({ id, unread, atEnd }, prev) => {
+      ({ id, unread, atEnd, messageId }, prev) => {
         const entered = !prev || prev.id !== id;
 
         if (entered) {
@@ -122,6 +124,21 @@ export function TextChannel(props: ChannelPageProps) {
             // read location (taking away one second from the seed)
             setLastId(ulid(decodeTime(props.channel.lastMessageId!) - 1));
           }
+        } else if (
+          shouldAckMention({
+            unread,
+            atEnd,
+            messageId,
+            mentionedIds: client().channelUnreads.get(id)?.messageMentionIds,
+          })
+        ) {
+          // We were taken straight to a message we were mentioned in; the
+          // channel counts as read even though we are not at the end.
+          props.channel.ack();
+        } else if (shouldClearAnchor({ unread, anchor: lastId() })) {
+          // The channel was just marked as read while its anchor was still
+          // showing; drop the anchor so the bar clears by itself.
+          setLastId(undefined);
         }
       },
     ),
