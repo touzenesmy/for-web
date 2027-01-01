@@ -48,6 +48,25 @@ const [loggedIn, setLoggedIn] = createSignal(true);
  */
 const paths: string[] = [];
 
+/**
+ * The layout store the interface reads and writes, backed by a signal so a write re-runs a
+ * tracking effect the way the real store's proxy does. The tests drive `MEMBER_SIDEBAR` between
+ * collapsed and open to watch the auto-collapse effect react the way it does in the browser.
+ */
+function createSidebarState() {
+  const [sections, setSections] = createSignal<Record<string, boolean>>({
+    PRIMARY_SIDEBAR: true,
+    MEMBER_SIDEBAR: true,
+  });
+  return {
+    getSectionState: (key: string) => sections()[key],
+    setSectionState: (key: string, value: boolean) =>
+      setSections((current) => ({ ...current, [key]: value })),
+    setLastActivePath: (path: string) => paths.push(path),
+    pushRecentChannel: () => undefined,
+  };
+}
+
 vi.mock("@revolt/client", () => ({
   useClient: () => ({}),
   useClientLifecycle: () => ({
@@ -75,6 +94,10 @@ vi.mock("@revolt/client/NotificationsWorker", () => ({
   NotificationsWorker: () => h("span", { "data-probe": "notifications" }),
 }));
 
+vi.mock("@revolt/common", () => ({
+  useDevice: () => ({ layout: () => "desktop" }),
+}));
+
 vi.mock("@revolt/modal", () => ({
   useModals: () => ({
     openModal: () => undefined,
@@ -93,16 +116,12 @@ vi.mock("@revolt/routing", () => ({
 /**
  * The application state the interface writes to while it sorts out the session.
  */
+const sidebarState = createSidebarState();
 const application = {
   auth: {
     setNextPath: (path: string) => paths.push(path),
   },
-  layout: {
-    getSectionState: () => true,
-    setSectionState: () => undefined,
-    setLastActivePath: (path: string) => paths.push(path),
-    pushRecentChannel: () => undefined,
-  },
+  layout: sidebarState,
   setAppDrawer: () => undefined,
 };
 
@@ -161,6 +180,19 @@ vi.mock("./interface/Sidebar", () => ({
 vi.mock("./serviceWorkerInterface", () => ({ pendingUpdate: () => false }));
 
 /**
+ * The viewport width the interface measures on mount and on every resize. jsdom
+ * defaults to 1024; the tests set it before rendering so the collapse effect sees
+ * the width it needs to decide.
+ */
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    value: width,
+    writable: true,
+  });
+}
+
+/**
  * Every render, so a test can tear the interface down with its effects.
  */
 const disposers: Array<() => void> = [];
@@ -193,6 +225,7 @@ function renderInterface() {
     status: () => container.querySelector<HTMLElement>('[data-probe="status"]'),
     navigate: () =>
       container.querySelector<HTMLElement>('[data-probe="navigate"]'),
+    resize: () => window.dispatchEvent(new Event("resize")),
   };
 }
 
@@ -203,6 +236,9 @@ afterEach(() => {
   paths.length = 0;
   while (disposers.length > 0) disposers.pop()!();
   document.body.replaceChildren();
+  // Reset the sidebar state so the next test starts from a clean slate.
+  sidebarState.setSectionState("PRIMARY_SIDEBAR", true);
+  sidebarState.setSectionState("MEMBER_SIDEBAR", true);
 });
 
 describe("what the content area shows", () => {
@@ -270,5 +306,78 @@ describe("what the content area shows", () => {
     expect(navigate()).not.toBe(null);
     expect(status()).toBe(null);
     expect(paths).toContain("/channels/1");
+  });
+});
+
+describe("the narrow-viewport member-list collapse", () => {
+  test("a wide viewport leaves the member list open", () => {
+    setViewportWidth(1180);
+    renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
+  });
+
+  test("a narrow viewport collapses the member list and keeps the channel sidebar", () => {
+    setViewportWidth(960);
+    renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
+    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(true);
+  });
+
+  test("one pixel under the threshold collapses", () => {
+    setViewportWidth(1099);
+    renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
+  });
+
+  test("a manual re-open at a narrow viewport stays open", () => {
+    setViewportWidth(960);
+    renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
+
+    // The user clicks the header toggle at a narrow viewport: the write must not
+    // re-run the effect and collapse it straight back down.
+    sidebarState.setSectionState("MEMBER_SIDEBAR", true);
+
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
+  });
+
+  test("crossing back to wide re-opens only what the effect collapsed", () => {
+    setViewportWidth(960);
+    const { resize } = renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
+
+    // Manually re-open the member list at a narrow viewport (the header toggle)
+    sidebarState.setSectionState("MEMBER_SIDEBAR", true);
+
+    // Cross back to wide
+    setViewportWidth(1180);
+    resize();
+
+    // The effect collapsed it before, so it opens it back — but the user
+    // manually opened it, so the flag should not force it open again.
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
+  });
+
+  test("crossing back to wide leaves a manual collapse alone", () => {
+    setViewportWidth(960);
+    const { resize } = renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
+
+    // Cross back to wide
+    setViewportWidth(1180);
+    resize();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
+
+    // Manually collapse at wide
+    sidebarState.setSectionState("MEMBER_SIDEBAR", false);
+    setViewportWidth(960);
+    resize();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
+
+    // Cross back to wide — the effect should NOT re-open because the user
+    // manually collapsed it, not the effect.
+    setViewportWidth(1180);
+    resize();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
   });
 });
