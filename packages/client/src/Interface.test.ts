@@ -50,7 +50,7 @@ const paths: string[] = [];
 
 /**
  * The layout store the interface reads and writes, backed by a signal so a write re-runs a
- * tracking effect the way the real store's proxy does. The tests drive `PRIMARY_SIDEBAR` between
+ * tracking effect the way the real store's proxy does. The tests drive `MEMBER_SIDEBAR` between
  * collapsed and open to watch the auto-collapse effect react the way it does in the browser.
  */
 function createSidebarState() {
@@ -309,44 +309,45 @@ describe("what the content area shows", () => {
   });
 });
 
-describe("the narrow-viewport auto-collapse", () => {
-  test("a wide viewport leaves the sidebar open", () => {
+describe("the narrow-viewport member-list collapse", () => {
+  test("a wide viewport leaves the member list open", () => {
     setViewportWidth(1180);
     renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
+  });
+
+  test("a narrow viewport collapses the member list and keeps the channel sidebar", () => {
+    setViewportWidth(960);
+    renderInterface();
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
     expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(true);
   });
 
-  test("a narrow viewport collapses the sidebar", () => {
-    setViewportWidth(960);
-    renderInterface();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
-  });
-
   test("one pixel under the threshold collapses", () => {
-    setViewportWidth(1179);
+    setViewportWidth(1099);
     renderInterface();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
   });
 
   test("a manual re-open at a narrow viewport stays open", () => {
     setViewportWidth(960);
     renderInterface();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
 
     // The user clicks the header toggle at a narrow viewport: the write must not
     // re-run the effect and collapse it straight back down.
-    sidebarState.setSectionState("PRIMARY_SIDEBAR", true);
+    sidebarState.setSectionState("MEMBER_SIDEBAR", true);
 
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(true);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
   });
 
   test("crossing back to wide re-opens only what the effect collapsed", () => {
     setViewportWidth(960);
     const { resize } = renderInterface();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
 
-    // Manually re-open the sidebar at a narrow viewport (the header toggle)
-    sidebarState.setSectionState("PRIMARY_SIDEBAR", true);
+    // Manually re-open the member list at a narrow viewport (the header toggle)
+    sidebarState.setSectionState("MEMBER_SIDEBAR", true);
 
     // Cross back to wide
     setViewportWidth(1180);
@@ -354,29 +355,29 @@ describe("the narrow-viewport auto-collapse", () => {
 
     // The effect collapsed it before, so it opens it back — but the user
     // manually opened it, so the flag should not force it open again.
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(true);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
   });
 
   test("crossing back to wide leaves a manual collapse alone", () => {
     setViewportWidth(960);
     const { resize } = renderInterface();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
 
     // Cross back to wide
     setViewportWidth(1180);
     resize();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(true);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(true);
 
     // Manually collapse at wide
-    sidebarState.setSectionState("PRIMARY_SIDEBAR", false);
+    sidebarState.setSectionState("MEMBER_SIDEBAR", false);
     setViewportWidth(960);
     resize();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
 
     // Cross back to wide — the effect should NOT re-open because the user
     // manually collapsed it, not the effect.
     setViewportWidth(1180);
     resize();
-    expect(sidebarState.getSectionState("PRIMARY_SIDEBAR")).toBe(false);
+    expect(sidebarState.getSectionState("MEMBER_SIDEBAR")).toBe(false);
   });
 });

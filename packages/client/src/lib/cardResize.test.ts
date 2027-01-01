@@ -801,6 +801,7 @@ describe("fitCards", () => {
 
   test("widens the card to its action bar", () => {
     const f = fixture();
+    stubRect(f.main, { x: 0, y: 0, width: 800, height: 500 });
     callBar(f.card);
 
     mount(voice());
@@ -820,6 +821,7 @@ describe("fitCards", () => {
       configurable: true,
     });
     const f = fixture();
+    stubRect(f.main, { x: 0, y: 0, width: 700, height: 500 });
     callBar(f.card);
 
     mount(voice());
@@ -827,6 +829,59 @@ describe("fitCards", () => {
 
     expect(f.card.style.minWidth).toBe("344px");
     expect(f.card.hasAttribute(TIGHT_ATTR)).toBe(true);
+  });
+
+  test("keeps a widened card inside its column", () => {
+    const f = fixture();
+    callBar(f.card);
+
+    mount(voice());
+    flush();
+
+    // the fixture's main is 300px wide: the bar needs 400, but the card may not
+    // grow past the column it sits in, so the bar scrolls inside the card
+    expect(f.card.style.minWidth).toBe("");
+    expect(f.card.hasAttribute(FIT_ATTR)).toBe(false);
+    expect(f.card.hasAttribute(TIGHT_ATTR)).toBe(true);
+  });
+
+  test("never shifts a widened card left of its column", () => {
+    Object.defineProperty(window, "innerWidth", {
+      value: 1000,
+      configurable: true,
+    });
+    const f = fixture();
+    stubRect(f.main, { x: 304, y: 0, width: 696, height: 500 });
+    f.card.setAttribute(
+      "style",
+      "transform: translate(320px, 34px); width: 696px",
+    );
+    stubRect(f.card, { x: 320, y: 34, width: 696, height: 220 });
+    callBar(f.card);
+
+    mount(voice());
+    flush();
+
+    // the column ends 8px short of the viewport edge, so the viewport shift
+    // fires — but the card's origin sits 16px right of the column's left edge,
+    // so the shift stops there instead of covering the sidebar
+    expect(f.card.style.left).toBe("-16px");
+    expect(f.card.style.minWidth).toBe("");
+  });
+
+  test("a floating card widens past its column", () => {
+    const f = fixture();
+    f.card.setAttribute("style", "transform: translate(12px, 34px)");
+    stubRect(f.card, { x: 12, y: 34, width: 300, height: 220 });
+    callBar(f.card);
+
+    mount(voice());
+    flush();
+
+    // the floating branch is bounded by the viewport, not the column
+    expect(f.card.style.getPropertyValue("--flt-w")).toBe("400px");
+    expect(f.card.hasAttribute(FLT_SET_ATTR)).toBe(true);
+    expect(f.card.hasAttribute(FIT_ATTR)).toBe(true);
   });
 
   test("drops the tags off a card with no call bar", () => {

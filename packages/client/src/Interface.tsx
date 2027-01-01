@@ -35,7 +35,7 @@ import { useLingui } from "@lingui/solid/macro";
 import { Keybind, KeybindAction } from "@revolt/keybinds";
 import { SlideDrawer } from "../components/ui/components/navigation/SlideDrawer";
 import { Sidebar } from "./interface/Sidebar";
-import { narrowSidebar } from "./lib/narrowSidebar";
+import { narrowMemberSidebar } from "./lib/narrowMemberSidebar";
 import { pendingUpdate } from "./serviceWorkerInterface";
 
 /**
@@ -128,15 +128,17 @@ const Interface = (props: { children: JSX.Element }) => {
     state.setAppDrawer((sDrawer = undefined));
   });
 
-  //Auto-collapse the channel sidebar when the viewport is too narrow to hold the
-  //rail, channel list and main side by side: below the threshold the voice call
-  //card covers the sidebar and the channel list crushes main. Below the phone
-  //breakpoint the drawer owns the layout, so rstLayout governs there.
+  //Auto-collapse the member list when the viewport is too narrow to hold the
+  //rail, channel sidebar, member list and main side by side: the left column
+  //keeps its place and the member list folds, and the header's "members" toggle
+  //still opens it by hand. Below the phone breakpoint the drawer owns the layout,
+  //so rstLayout governs there.
   let autoCollapsed = false;
   const [narrowViewport, setNarrowViewport] = createSignal(
-    narrowSidebar(window.innerWidth),
+    narrowMemberSidebar(window.innerWidth),
   );
-  const onResize = () => setNarrowViewport(narrowSidebar(window.innerWidth));
+  const onResize = () =>
+    setNarrowViewport(narrowMemberSidebar(window.innerWidth));
   window.addEventListener("resize", onResize);
   onCleanup(() => window.removeEventListener("resize", onResize));
   createEffect(() => {
@@ -147,19 +149,19 @@ const Interface = (props: { children: JSX.Element }) => {
       //viewport would re-run the effect and collapse it straight back down.
       if (
         untrack(() =>
-          state.layout.getSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true),
+          state.layout.getSectionState(LAYOUT_SECTIONS.MEMBER_SIDEBAR, true),
         )
       ) {
         autoCollapsed = true;
         state.layout.setSectionState(
-          LAYOUT_SECTIONS.PRIMARY_SIDEBAR,
+          LAYOUT_SECTIONS.MEMBER_SIDEBAR,
           false,
           true,
         );
       }
     } else if (autoCollapsed) {
       autoCollapsed = false;
-      state.layout.setSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true, true);
+      state.layout.setSectionState(LAYOUT_SECTIONS.MEMBER_SIDEBAR, true, true);
     }
   });
 
