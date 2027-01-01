@@ -6,7 +6,6 @@ import {
   on,
   onCleanup,
   Switch,
-  untrack,
 } from "solid-js";
 
 import { Server } from "@stoat/lib";
@@ -19,7 +18,6 @@ import { useClient, useClientLifecycle } from "@revolt/client";
 import { ConnectionStatus } from "@revolt/client/ConnectionStatus";
 import { State } from "@revolt/client/Controller";
 import { NotificationsWorker } from "@revolt/client/NotificationsWorker";
-import { useDevice } from "@revolt/common";
 import { useModals } from "@revolt/modal";
 import {
   Navigate,
@@ -35,7 +33,6 @@ import { useLingui } from "@lingui/solid/macro";
 import { Keybind, KeybindAction } from "@revolt/keybinds";
 import { SlideDrawer } from "../components/ui/components/navigation/SlideDrawer";
 import { Sidebar } from "./interface/Sidebar";
-import { narrowSidebar } from "./lib/narrowSidebar";
 import { pendingUpdate } from "./serviceWorkerInterface";
 
 /**
@@ -45,7 +42,6 @@ const Interface = (props: { children: JSX.Element }) => {
   const state = useState();
   const client = useClient();
   const snackbar = useSnackbar();
-  const dev = useDevice();
 
   const { t } = useLingui();
   const { openModal, modals, remove } = useModals();
@@ -126,41 +122,6 @@ const Interface = (props: { children: JSX.Element }) => {
   onCleanup(() => {
     sDrawer?.delete();
     state.setAppDrawer((sDrawer = undefined));
-  });
-
-  //Auto-collapse the channel sidebar when the viewport is too narrow to hold the
-  //rail, channel list and main side by side: below the threshold the voice call
-  //card covers the sidebar and the channel list crushes main. Below the phone
-  //breakpoint the drawer owns the layout, so rstLayout governs there.
-  let autoCollapsed = false;
-  const [narrowViewport, setNarrowViewport] = createSignal(
-    narrowSidebar(window.innerWidth),
-  );
-  const onResize = () => setNarrowViewport(narrowSidebar(window.innerWidth));
-  window.addEventListener("resize", onResize);
-  onCleanup(() => window.removeEventListener("resize", onResize));
-  createEffect(() => {
-    if (dev.layout() === "phone") return;
-    if (narrowViewport()) {
-      //Read the current state untracked: the effect must follow only the layout and
-      //the viewport, never the section it writes, or a manual re-open at a narrow
-      //viewport would re-run the effect and collapse it straight back down.
-      if (
-        untrack(() =>
-          state.layout.getSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true),
-        )
-      ) {
-        autoCollapsed = true;
-        state.layout.setSectionState(
-          LAYOUT_SECTIONS.PRIMARY_SIDEBAR,
-          false,
-          true,
-        );
-      }
-    } else if (autoCollapsed) {
-      autoCollapsed = false;
-      state.layout.setSectionState(LAYOUT_SECTIONS.PRIMARY_SIDEBAR, true, true);
-    }
   });
 
   return (
