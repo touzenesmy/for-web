@@ -25,6 +25,7 @@ import { MessageEmbed } from "../classes/MessageEmbed.js";
 import { ServerRole } from "../classes/ServerRole.js";
 import { VoiceParticipant } from "../classes/VoiceParticipant.js";
 import { hydrate } from "../hydration/index.js";
+import { shouldAckOwnMessage } from "../ownMessageAck.js";
 import { stoatVoiceAdminGlobals } from "../stoatVoiceAdminGlobals.js";
 
 /**
@@ -464,15 +465,19 @@ export async function handleEvent(
           );
 
           if (isOwn) {
-            // Only advance the ack locally if nothing else was unread (the ack
-            // was at the channel's last message), otherwise we would mark
-            // others' messages as read.
+            // Our own message is never left unread on us: move the ack to it,
+            // but only when the channel was fully read before it, otherwise we
+            // would mark others' unread messages as read too. The ack is sent to
+            // the server, so it survives a reload.
             if (
               client.options.syncUnreads &&
-              previousAckId &&
-              previousAckId === previousLastId
+              shouldAckOwnMessage({
+                ackId: previousAckId,
+                lastMessageId: previousLastId,
+                messageId: event._id,
+              })
             ) {
-              void channel.ack(event._id, false, true);
+              void channel.ack(event._id);
             }
           } else if (
             client.user &&
