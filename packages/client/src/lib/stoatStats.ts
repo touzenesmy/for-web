@@ -126,7 +126,7 @@ export function installStoatStats(): void {
     for (const pc of pcs) {
       // pcs are never pruned: a closed connection is still listed, and a closed
       // RTCPeerConnection rejects getStats() — one must not cost the whole table
-      let stats: Map<string, StatsEntry>;
+      let stats: RTCStatsReport;
       try {
         stats = await pc.getStats();
       } catch {
