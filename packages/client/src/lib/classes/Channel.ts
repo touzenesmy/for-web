@@ -20,6 +20,7 @@ import { decodeTime, ulid } from "ulid";
 import { ChannelCollection } from "../collections/index.js";
 import { UserSlowmodes } from "../events/v1.js";
 import { hydrate } from "../hydration/index.js";
+import { shouldAckOwnMessage } from "../ownMessageAck.js";
 import {
   bitwiseAndEq,
   calculatePermission,
@@ -563,6 +564,29 @@ export class Channel {
         },
       },
     );
+
+    // The server does not acknowledge the message it just took, and the Message
+    // event for it is skipped because we hold it locally already, so a channel we
+    // were not looking at would come back unread on our own message
+    const previousAckId =
+      this.#collection.client.channelUnreads.for(this).lastMessageId;
+    const previousLastId = this.lastMessageId;
+
+    if (
+      this.#collection.client.options.syncUnreads &&
+      shouldAckOwnMessage({
+        ackId: previousAckId,
+        lastMessageId: previousLastId,
+        messageId: message._id,
+      })
+    ) {
+      this.#collection.client.channels.updateUnderlyingObject(
+        this.id,
+        "lastMessageId",
+        message._id,
+      );
+      void this.ack(message._id);
+    }
 
     return this.#collection.client.messages.getOrCreate(
       message._id,
