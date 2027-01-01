@@ -24,8 +24,6 @@ export const NARROW_MEMBER_SIDEBAR_WIDTH = 1100;
  */
 export function narrowMemberSidebar(width: number): boolean {
   return (
-    Number.isFinite(width) &&
-    width > 0 &&
-    width < NARROW_MEMBER_SIDEBAR_WIDTH
+    Number.isFinite(width) && width > 0 && width < NARROW_MEMBER_SIDEBAR_WIDTH
   );
 }

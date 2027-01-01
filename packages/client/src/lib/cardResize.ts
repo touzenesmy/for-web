@@ -876,7 +876,18 @@ class CardResize {
         }
       }
       const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-      const maxW = Math.max(120, vw - 16);
+      const column = isFloating ? null : mainElement();
+      const columnRect = column ? column.getBoundingClientRect() : null;
+      const columnWidth = columnRect ? columnRect.width : 0;
+      // A widened card belongs to its column: it may not grow past the main area
+      // it sits in, or it covers the channel sidebar. Fail open to the viewport
+      // when the column is missing or measures zero.
+      const maxW = Math.max(
+        120,
+        isFloating || columnWidth <= 0
+          ? vw - 16
+          : Math.min(vw - 16, columnWidth),
+      );
       const width = Math.min(Math.max(base, need), maxW);
       // A non-floating card cannot shrink below the app's inline width via
       // min-width, so compare the controls against what will actually render.
@@ -923,6 +934,10 @@ class CardResize {
           const right = x + rendered;
           if (right > vw - 8) shift = right - (vw - 8);
           if (x - shift < 8) shift = Math.max(0, x - 8);
+          // A shifted card stays inside its column: never move it left of the
+          // column's left edge, or it covers the channel sidebar it belongs to.
+          const columnLeft = columnRect ? columnRect.left : 8;
+          if (shift > x - columnLeft) shift = Math.max(0, x - columnLeft);
         }
         if (shift > 0.5) {
           const s = -Math.round(shift * 10) / 10 + "px";
