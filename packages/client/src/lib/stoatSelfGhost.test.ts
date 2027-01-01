@@ -603,6 +603,20 @@ describe("the stale self pass", () => {
     expect(h.markers).not.toContain(`onChannelRoute(${CHANNEL_ID}, ${SERVER})`);
   });
 
+  test("a ghost that carries no server matches no marker's server", async () => {
+    const h = createHarness({ list: [ghostChannel(CHANNEL_ID)] });
+
+    await h.ghost.handle();
+    await settle();
+
+    expect(h.logs).toEqual([
+      "[stoat-voice-admin] stale self ghost pruned: chan-abc",
+    ]);
+    expect(h.markers).not.toContain(`onChannelRoute(${CHANNEL_ID}, ${SERVER})`);
+    expect(h.navigations).toEqual([]);
+    expect(h.pill).toEqual([]);
+  });
+
   test("a navigation record means the rejoin already tried", async () => {
     const h = createHarness({
       flags: {

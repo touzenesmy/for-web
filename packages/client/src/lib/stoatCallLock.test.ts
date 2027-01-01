@@ -215,16 +215,33 @@ describe("the acquisition", () => {
   });
 
   test("a manager that throws is survived", () => {
-    const h = createHarness({
-      inCall: true,
-      manager: {
-        request: () => {
-          throw new Error("no Web Locks");
-        },
+    let broken = true;
+    let attempts = 0;
+    const asked: { name: string; options: StoatLockOptions }[] = [];
+    const holds: unknown[] = [];
+    const manager: StoatLocksManager = {
+      request: (name, options, callback) => {
+        attempts++;
+        asked.push({ name, options });
+        if (broken) throw new Error("no Web Locks");
+        holds.push(callback(GRANT));
+        return undefined;
       },
-    });
+    };
+    const h = createHarness({ inCall: true, manager });
 
     expect(() => h.lock.sync()).not.toThrow();
+    // the throw came out of the attempt, not out of a manager that was skipped
+    expect(attempts).toBe(1);
+    expect(asked[0]?.name).toBe(LOCK_NAME);
+
+    // the manager answers once it stops throwing: the next sync asks again
+    broken = false;
+    h.lock.sync();
+
+    expect(attempts).toBe(2);
+    expect(holds).toHaveLength(1);
+    expect(holds[0] instanceof Promise).toBe(true);
   });
 
   test("a manager that insists on its receiver is asked on itself", () => {

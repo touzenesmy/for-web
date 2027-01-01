@@ -722,6 +722,9 @@ export function installStoatUpdate(): void {
       lastChannel = String((r && r.channel) || value);
       lastLatest = String((r && r.latest) || "");
       lastRelation = String((r && r.relation) || "");
+      // a switch inside the fade window leaves that fade armed against whatever
+      // status it just replaced: drop it here, and re-arm it only on a "same"
+      clearTimeout(sameFadeTimer);
       const rr: StoatChannelResult = r || {};
       if (rr.error) lastResult = { text: String(rr.error), kind: "error" };
       else if (lastRelation === "upgrade")
@@ -754,7 +757,6 @@ export function installStoatUpdate(): void {
         };
         // the switch's "latest" is true for that moment only: fade it back to
         // the neutral status so it cannot stick as a claim minutes later
-        clearTimeout(sameFadeTimer);
         sameFadeTimer = setTimeout(() => {
           lastResult = null;
           renderSection();

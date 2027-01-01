@@ -26,9 +26,20 @@ class FakePeerConnection {
 
   entries: FakeEntry[] = [];
 
+  /** Set to make this pc stand in for a closed one: `getStats()` rejects */
+  closes = false;
+
   getStats = vi.fn(
     (): Promise<Map<string, FakeEntry>> =>
-      Promise.resolve(new Map(this.entries.map((entry) => [entry.id, entry]))),
+      this.closes
+        ? Promise.reject(
+            new DOMException(
+              "Failed to read getStats on RTCPeerConnection: InvalidStateError",
+            ),
+          )
+        : Promise.resolve(
+            new Map(this.entries.map((entry) => [entry.id, entry])),
+          ),
   );
 }
 
@@ -312,5 +323,46 @@ describe("__stoatStats()", () => {
     now = 4000;
     pc.entries[0].bytesReceived = 100;
     expect((await stats())[0].kbps).toBe(0);
+  });
+
+  test("skips a pc whose getStats rejects and keeps the other rows", async () => {
+    const stats = install();
+
+    const good = construct();
+    good.entries = [
+      {
+        id: "in-1",
+        type: "inbound-rtp",
+        kind: "video",
+        mediaType: "video",
+        trackIdentifier: "tid-1",
+      },
+    ];
+    const closed = construct();
+    closed.entries = [
+      {
+        id: "in-2",
+        type: "inbound-rtp",
+        kind: "video",
+        mediaType: "video",
+        trackIdentifier: "tid-2",
+      },
+    ];
+    closed.closes = true;
+    const also = construct();
+    also.entries = [
+      {
+        id: "in-3",
+        type: "inbound-rtp",
+        kind: "video",
+        mediaType: "video",
+        trackIdentifier: "tid-3",
+      },
+    ];
+
+    const rows = await stats();
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.tid)).toEqual(["tid-1", "tid-3"]);
+    expect(console.table).toHaveBeenCalledWith(rows);
   });
 });

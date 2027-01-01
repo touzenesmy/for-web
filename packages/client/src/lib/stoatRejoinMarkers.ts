@@ -295,7 +295,12 @@ export function createStoatRejoinMarkers(
       return null;
     }
     const me = userId();
-    if (record.user && (!me || String(record.user) !== String(me))) {
+    // The session is not parsed yet: an unowned record cannot be attributed to
+    // another account, so leave it on disk for the boot that knows the user rather
+    // than dropping it on a guess. Once `me` is known, only that user's record counts.
+    if (!me) return null;
+    const user = record.user ? String(record.user) : "";
+    if (!user || user !== String(me)) {
       drop();
       return null;
     }
@@ -303,7 +308,7 @@ export function createStoatRejoinMarkers(
       channel: String(record.channel),
       server: String(record.server),
       at,
-      user: record.user ? String(record.user) : null,
+      user,
     };
   }
 

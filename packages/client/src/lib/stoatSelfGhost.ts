@@ -341,7 +341,9 @@ export function createStoatSelfGhost(
       let match: StoatGhostEntry | null = null;
       for (const g of ghosts) {
         if (g.id !== marker.channel) continue;
-        if (g.server && marker.server && g.server !== marker.server) continue;
+        // the marker always carries the server its channel belongs to: a ghost whose
+        // own server is unknown cannot be the channel the marker names
+        if (!g.server || g.server !== marker.server) continue;
         match = g;
         break;
       }

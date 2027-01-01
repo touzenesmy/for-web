@@ -20,6 +20,10 @@
  * members keep that report converged: a 20 s tick re-reports the live state while in a call,
  * and coming back to a visible tab re-reports it with retries, so a report lost in a
  * channel-switch or toggle burst does not leave a stale flag until the next manual change.
+ * Several callers can arm a report at once — a connect, a deafen or a push-to-mute flip,
+ * the 20 s tick and a visible tab among them — so `reportDeafen()` supersedes the chain it
+ * replaces: it raises a generation, clears the pending retry, and a response from an older
+ * generation schedules nothing of its own.
  *
  * Deviations from the patch:
  *   - the patch reached for `window`, `document`, `localStorage`, `fetch`, `Date.now()` and
@@ -518,7 +522,24 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
 
   let retryTimer: StoatVoiceAdminTimerHandle | null = null;
 
+  /** The generation of the newest report: an older POST schedules no retry */
+  let reportGen = 0;
+
+  /** The POST still in flight, as far as the retry guard reads it */
+  let inFlight: { channel: string; gen: number } | null = null;
+
+  /** Every fresh report supersedes the chain it replaces: a new generation, no
+   * pending retry, and whatever that chain's response says is not honoured */
   function reportDeafen(retries: number): void {
+    reportGen += 1;
+    if (retryTimer) {
+      timers.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    sendDeafen(retries, reportGen);
+  }
+
+  function sendDeafen(retries: number, gen: number): void {
     try {
       const cid = channelId();
       if (!cid) return;
@@ -532,6 +553,18 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
       const publishing = micLive && !(canPublish && !canPublish());
       const left = retries || 0;
       trace(TRACE_SEND, { channel: cid, receiving, publishing, retries: left });
+      inFlight = { channel: cid, gen };
+      const mine = (): boolean =>
+        gen === reportGen &&
+        inFlight !== null &&
+        inFlight.channel === cid &&
+        inFlight.gen === gen;
+      /** Releases this POST, and answers whether it is still the newest one */
+      const release = (): boolean => {
+        const live = mine();
+        if (live && inFlight) inFlight = null;
+        return live;
+      };
       fetchAdmin(ADMIN_BASE + VOICE_STATE_PATH, {
         method: "POST",
         headers: {
@@ -547,19 +580,30 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
             receiving,
             publishing,
           });
-          if ((r.status === 404 || r.status >= 500) && left > 0) {
+          const live = release();
+          if (
+            live &&
+            (r.status === 404 || r.status >= 500) &&
+            left > 0 &&
+            gen === reportGen
+          ) {
             trace(TRACE_RETRY, { left: left - 1, channel: cid });
             retryTimer = timers.timeout(() => {
-              reportDeafen(left - 1);
+              retryTimer = null;
+              // A report newer than this chain took over, or a POST for the
+              // channel is already live: dropping this retry keeps them stacked.
+              if (gen !== reportGen) return;
+              sendDeafen(left - 1, gen);
             }, REPORT_RETRY_MS);
           }
         })
-        .catch((e) =>
+        .catch((e) => {
           trace(TRACE_ERROR, {
             err: String(e).slice(0, 100),
             channel: cid,
-          }),
-        );
+          });
+          release();
+        });
     } catch {
       /* the controller may not be published yet */
     }

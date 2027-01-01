@@ -124,7 +124,14 @@ export function installStoatStats(): void {
     const rows: StoatStatsRow[] = [];
 
     for (const pc of pcs) {
-      const stats = await pc.getStats();
+      // pcs are never pruned: a closed connection is still listed, and a closed
+      // RTCPeerConnection rejects getStats() — one must not cost the whole table
+      let stats: RTCStatsReport;
+      try {
+        stats = await pc.getStats();
+      } catch {
+        continue;
+      }
       const codecs = new Map<string | undefined, string | undefined>();
 
       stats.forEach((entry: StatsEntry) => {
