@@ -1048,6 +1048,65 @@ describe("the deafen report", () => {
     expect(posts).toHaveLength(2);
   });
 
+  test("two fresh calls inside the retry window produce one chain", async () => {
+    const { rtc, posts, traces, activity } = createHarness({ status: 404 });
+    rtc.deafen = () => false;
+    rtc.transmitting = () => true;
+
+    activity.reportDeafen(1);
+    await settle();
+    activity.reportDeafen(1);
+    await settle();
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(posts).toHaveLength(3);
+    expect(traces.filter(([kind]) => kind === "report:send")).toEqual([
+      [
+        "report:send",
+        { channel: "ch1", receiving: true, publishing: true, retries: 1 },
+      ],
+      [
+        "report:send",
+        { channel: "ch1", receiving: true, publishing: true, retries: 1 },
+      ],
+      [
+        "report:send",
+        { channel: "ch1", receiving: true, publishing: true, retries: 0 },
+      ],
+    ]);
+  });
+
+  test("a superseded retry does not post", async () => {
+    const { rtc, posts, traces, activity } = createHarness({ status: 404 });
+    rtc.deafen = () => false;
+    rtc.transmitting = () => true;
+
+    activity.reportDeafen(1);
+    activity.reportDeafen(1);
+    await settle();
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(posts).toHaveLength(3);
+    expect(traces.filter(([kind]) => kind === "report:retry")).toEqual([
+      ["report:retry", { left: 0, channel: "ch1" }],
+    ]);
+  });
+
+  test("a 500 with retries left still retries once", async () => {
+    const { rtc, posts, traces, activity } = createHarness({ status: 500 });
+    rtc.deafen = () => false;
+    rtc.transmitting = () => true;
+
+    activity.reportDeafen(1);
+    await settle();
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(posts).toHaveLength(2);
+    expect(traces.filter(([kind]) => kind === "report:retry")).toEqual([
+      ["report:retry", { left: 0, channel: "ch1" }],
+    ]);
+  });
+
   test("a 200 does not retry", async () => {
     const { rtc, posts, activity } = createHarness();
     rtc.deafen = () => false;

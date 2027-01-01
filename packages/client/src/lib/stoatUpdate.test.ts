@@ -825,6 +825,37 @@ describe("the channel card", () => {
     );
   });
 
+  test("a switch inside the fade window does not leave the fade armed", async () => {
+    const answers: StoatChannelResult[] = [
+      { channel: "prerelease", relation: "same", latest: "1.6.10" },
+      { channel: "prerelease", relation: "none" },
+    ];
+    await withCard({
+      initial: { phase: "idle", current: "3.4.2" },
+      setChannelImpl: () => Promise.resolve(answers.shift()!),
+    });
+    cardSel()!.value = "prerelease";
+    cardSel()!.dispatchEvent(new Event("change"));
+    await flush();
+    expect(cardStatus()!.textContent).toBe(
+      "You are on the latest Prerelease release (1.6.10).",
+    );
+
+    // a second switch inside the 10 s window: the newer status must survive the
+    // first switch's fade, which was armed while this one was pending
+    cardSel()!.value = "main";
+    cardSel()!.dispatchEvent(new Event("change"));
+    await flush();
+    expect(cardStatus()!.textContent).toBe(
+      "No releases are published on this channel yet.",
+    );
+
+    vi.advanceTimersByTime(10000);
+    expect(cardStatus()!.textContent).toBe(
+      "No releases are published on this channel yet.",
+    );
+  });
+
   test("keeps the select on the shell's channel", async () => {
     const s = await withCard({
       channelAnswer: { channel: "prerelease", supported: true },

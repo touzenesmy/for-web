@@ -366,11 +366,13 @@ describe("clear()", () => {
 describe("readPersist()", () => {
   test("a valid record reads back", () => {
     const h = createHarness({
+      auth: "u1",
       localSeed: {
         [PERSIST_KEY]: JSON.stringify({
           channel: "ch1",
           server: "srv1",
           at: START,
+          user: "u1",
         }),
       },
     });
@@ -379,7 +381,7 @@ describe("readPersist()", () => {
       channel: "ch1",
       server: "srv1",
       at: START,
-      user: null,
+      user: "u1",
     });
   });
 
@@ -482,7 +484,7 @@ describe("readPersist()", () => {
     expect(h.local.has(PERSIST_KEY)).toBe(false);
   });
 
-  test("a record with no signed-in user is dropped", () => {
+  test("an unparsed session returns null and keeps the record", () => {
     const h = createHarness({
       localSeed: {
         [PERSIST_KEY]: JSON.stringify({
@@ -490,6 +492,22 @@ describe("readPersist()", () => {
           server: "srv1",
           at: START,
           user: "u1",
+        }),
+      },
+    });
+
+    expect(h.markers.readPersist()).toBeNull();
+    expect(h.local.has(PERSIST_KEY)).toBe(true);
+  });
+
+  test("a record with no user is dropped for a signed-in user", () => {
+    const h = createHarness({
+      auth: "u1",
+      localSeed: {
+        [PERSIST_KEY]: JSON.stringify({
+          channel: "ch1",
+          server: "srv1",
+          at: START,
         }),
       },
     });
