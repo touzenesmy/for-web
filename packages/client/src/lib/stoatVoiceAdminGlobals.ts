@@ -98,6 +98,9 @@ export interface StoatRoomView {
    * the room passes — `activeSpeakersChanged` hands it the speaker list — so the
    * signature carries the arguments rather than none of them */
   on?(event: string, handler: (...args: unknown[]) => void): void;
+  /** the way back off the same event, which `dispose()` takes so a room the
+   * activity module stopped watching does not keep the handler alive */
+  off?(event: string, handler: (...args: unknown[]) => void): void;
 }
 
 /** `window.__stoatRtc`: the `Voice` controller */

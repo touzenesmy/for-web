@@ -504,16 +504,20 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
   let lastIdlePost = 0;
   let activityRoom: StoatRoomView | null = null;
 
+  /** The speaker handler the bound room carries, so `dispose()` can take it off */
+  let activityRoomHandler: ((...args: unknown[]) => void) | null = null;
+
   function roomTick(): void {
     try {
       const room = globals().__stoatRtc?.room?.() ?? null;
       if (!room || room === activityRoom) return;
       activityRoom = room;
       const me = userId();
-      room.on?.(SPEAKERS_EVENT, (raw) => {
+      activityRoomHandler = (raw: unknown) => {
         const speakers = Array.isArray(raw) ? raw : [];
         if (speakers.some((s) => identity(s) === me)) report(VOICE);
-      });
+      };
+      room.on?.(SPEAKERS_EVENT, activityRoomHandler);
       report(VOICE); // joining the call counts
     } catch {
       /* the room may not be published yet */
@@ -672,6 +676,16 @@ export function createStoatActivity(deps?: StoatActivityDeps): StoatActivity {
     if (retryTimer) timers.clearTimeout(retryTimer);
     retryTimer = null;
     iob = null;
+    if (activityRoom && activityRoomHandler) {
+      try {
+        activityRoom.off?.(SPEAKERS_EVENT, activityRoomHandler);
+      } catch {
+        /* a room the handler never fit */
+      }
+    }
+    activityRoom = null;
+    activityRoomHandler = null;
+    inFlight = null;
     for (const ev of attached) {
       try {
         win.removeEventListener(ev, note, { capture: true });

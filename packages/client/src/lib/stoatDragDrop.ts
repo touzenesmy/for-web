@@ -6,10 +6,12 @@
  * The sidebar's own drag-and-drop is pointer-based (@solid-primitives/dnd listens for
  * mousedown/touchstart on the channel list item), so a drag started on a participant
  * row would otherwise reorder the channel. This intercepts those events in the capture
- * phase for participant rows only, and replays a click when the pointer never moved, so
- * a normal click still works. A row is a participant when its list item carries a
- * channel link the row does not contain; the user is read off the row's avatar `src`,
- * or off the roster when there is no avatar to read it from.
+ * phase for participant rows only, and replays the click of a touch press when the pointer
+ * never moved, so a tap still opens the row: `preventDefault()` on the `touchstart`
+ * suppresses the compatibility click, while a mouse click arrives natively. A row is a
+ * participant when its list item carries a channel link the row does not contain; the user
+ * is read off the row's avatar `src`, or off the roster when there is no avatar to read it
+ * from.
  *
  * Deviations from the patch:
  *   - the patch reached for `window`, `document`, `localStorage` and `fetch` directly;
@@ -156,6 +158,9 @@ interface StoatDragPending {
   info: StoatDragInfo;
   x: number;
   y: number;
+  /** The press came from `touchstart`, which `preventDefault()` suppressed the
+   * compatibility click for; only that press needs the replay */
+  touch: boolean;
 }
 
 /** The document, null off the browser */
@@ -490,8 +495,10 @@ export function createStoatDragDrop(deps?: StoatDragDropDeps): StoatDragDrop {
       }
       return;
     }
-    if (p) {
-      // a plain click on the row (we swallowed its mousedown): replay it
+    if (p && p.touch) {
+      // a plain tap on the row (we swallowed its touchstart and the compatibility
+      // click that follows it): replay it. A mouse click is never replayed, because
+      // the mousedown we swallow still lets the browser dispatch it.
       timers.timeout(() => {
         const row = p.info.row;
         try {
@@ -511,7 +518,7 @@ export function createStoatDragDrop(deps?: StoatDragDropDeps): StoatDragDrop {
     if ((ev as KeyboardEvent).key === "Escape") cleanupDrag();
   }
 
-  function onPointerDown(pointer: StoatPointerView): void {
+  function onPointerDown(pointer: StoatPointerView, touch: boolean): void {
     if (drag || (pointer.button ?? 0) > 0) return;
     const info = participantRow(pointer.target);
     if (!info || !canMove(info.from)) return;
@@ -521,6 +528,7 @@ export function createStoatDragDrop(deps?: StoatDragDropDeps): StoatDragDrop {
       info,
       x: pointer.clientX ?? 0,
       y: pointer.clientY ?? 0,
+      touch,
     };
     win.addEventListener("pointermove", onMoveEvent, true);
     win.addEventListener("pointerup", onPointerUp, true);
@@ -545,7 +553,7 @@ export function createStoatDragDrop(deps?: StoatDragDropDeps): StoatDragDrop {
     Object.defineProperty(clone, "stopImmediatePropagation", {
       value: () => ev.stopImmediatePropagation(),
     });
-    onPointerDown(clone);
+    onPointerDown(clone, true);
   };
 
   /** Swallow the click that follows a completed drag */
@@ -557,7 +565,7 @@ export function createStoatDragDrop(deps?: StoatDragDropDeps): StoatDragDrop {
   };
 
   const onDownEvent = (ev: Event): void =>
-    onPointerDown(ev as StoatPointerView);
+    onPointerDown(ev as StoatPointerView, false);
   const onMoveEvent = (ev: Event): void => onPointerMove(ev as MouseEvent);
 
   // Capture phase, before @solid-primitives/dnd's own mousedown/touchstart

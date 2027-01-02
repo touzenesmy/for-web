@@ -318,6 +318,24 @@ describe("publishing", () => {
     expect(h.globals.__stoatGateHelper).toBe(other);
   });
 
+  test("install() re-publishes the card it built when the global is gone", () => {
+    const h = setup();
+    let built = 0;
+    const installer = setupInstaller(h, () => {
+      built++;
+      return h.api;
+    });
+    expect(installer.install()).toBe(h.api);
+    expect(built).toBe(1);
+
+    delete h.globals.__stoatGateHelper;
+
+    const again = installer.install();
+    expect(built).toBe(1);
+    expect(again).toBe(h.api);
+    expect(h.globals.__stoatGateHelper).toBe(h.api);
+  });
+
   test("dispose() unwinds the card and deletes the global it published", () => {
     const h = setup();
     const installer = setupInstaller(h);
