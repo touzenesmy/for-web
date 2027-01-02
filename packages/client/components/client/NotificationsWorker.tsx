@@ -15,6 +15,8 @@ import {
 import { useNavigate, useSmartParams } from "@revolt/routing";
 import { useState } from "@revolt/state";
 
+import { isQuietSystemMessage } from "@stoat/lib/stoatNotify";
+
 import { useClient, useNotifications, useSound } from ".";
 
 /**
@@ -45,6 +47,10 @@ export function NotificationsWorker() {
 
     // Ignore blocked users
     if (message.author?.relationship === "Blocked") return;
+
+    // Ignore the voice "started a call" system card (voice-ingress) — joining a
+    // call is not a notification
+    if (isQuietSystemMessage(message.systemMessage)) return;
 
     // Ignore muted channels
     if (state.notifications.isMuted(message.channel)) return;
