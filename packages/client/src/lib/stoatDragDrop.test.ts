@@ -219,6 +219,15 @@ const press = (target: Element, x: number, y: number, button = 0): void => {
   );
 };
 
+/** A touch press on a row, as the touchstart the drag-and-drop listens for */
+const tap = (target: Element, x = 0, y = 0): void => {
+  const ev = new Event("touchstart", { bubbles: true });
+  Object.defineProperty(ev, "touches", {
+    value: [{ clientX: x, clientY: y }],
+  });
+  target.dispatchEvent(ev);
+};
+
 /** A pointer move, and the pointer up, on the window */
 const move = (x: number, y: number): void => {
   window.dispatchEvent(
@@ -801,7 +810,24 @@ describe("pointer up", () => {
     );
   });
 
-  test("replays the click on the row when the pointer never moved", () => {
+  test("a touch press that never moved replays the click on the row", () => {
+    const h = createHarness();
+    const parts = rowOf();
+    const clicks: string[] = [];
+    parts.row.addEventListener("click", () => {
+      clicks.push("row");
+    });
+
+    tap(parts.target);
+    release();
+
+    expect(clicks).toEqual([]);
+    expect(h.timeouts.map((t) => t.ms)).toEqual([0]);
+    vi.advanceTimersByTime(1);
+    expect(clicks).toEqual(["row"]);
+  });
+
+  test("a mouse press that never moved replays nothing: the browser clicks", () => {
     const h = createHarness();
     const parts = rowOf();
     const clicks: string[] = [];
@@ -813,9 +839,9 @@ describe("pointer up", () => {
     release();
 
     expect(clicks).toEqual([]);
-    expect(h.timeouts.map((t) => t.ms)).toEqual([0]);
+    expect(h.timeouts).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(clicks).toEqual(["row"]);
+    expect(clicks).toEqual([]);
   });
 });
 

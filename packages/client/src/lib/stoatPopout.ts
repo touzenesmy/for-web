@@ -561,6 +561,27 @@ export function installStoatPopout(): void {
   }
 
   // --- open --------------------------------------------------------------------
+  /** Pin the share in the watch controller, so its guard keeps the share
+   * subscribed for as long as this pop-out is open */
+  function pinShare(sid: string): void {
+    try {
+      const w = window.__stoatWatch;
+      if (w && w.pins) w.pins.add(sid);
+    } catch {
+      // a throwing watch handle: the share is popped out regardless
+    }
+  }
+
+  /** Drop the pin this pop-out put, when its window never came up */
+  function unpinShare(sid: string): void {
+    try {
+      const w = window.__stoatWatch;
+      if (w && w.pins) w.pins.delete(sid);
+    } catch {
+      // a throwing watch handle: the guard prunes it when the share leaves
+    }
+  }
+
   function featuresFor(sid: string): string {
     const g = geo(sid);
     let f = "popup=yes,width=" + g.width + ",height=" + g.height;
@@ -745,12 +766,18 @@ export function installStoatPopout(): void {
       prevQuality: pub.requestedMaxQuality,
       qualitySet: false,
     };
+    // Pin before the entry exists: the wait below can run for seconds, and the
+    // watch guard's sweep would otherwise unsubscribe an unpinned share — which
+    // makes `trackAlive` false, and the pop-out's own tick then closes the window
+    // this very call just opened.
+    pinShare(sid);
     entries.set(sid, entry);
     const doc = await waitForBody(win);
     if (!doc) {
       lastError = "the stream window's document never became ready";
       console.warn("stoat-popout: window document never became ready for", sid);
       notify("The stream window opened but its document never became ready.");
+      unpinShare(sid);
       cleanup(sid);
       return false;
     }
@@ -767,12 +794,6 @@ export function installStoatPopout(): void {
       }
       try {
         const w = window.__stoatWatch;
-        if (w && w.pins) w.pins.add(sid);
-      } catch {
-        // a throwing watch handle: the share is popped out regardless
-      }
-      try {
-        const w = window.__stoatWatch;
         if (w && w.tick) w.tick();
       } catch {
         // same for the tick: the pin above is what matters
@@ -783,6 +804,7 @@ export function installStoatPopout(): void {
       lastError = errText(err).slice(0, 200);
       console.warn("stoat-popout: open failed for", sid, "—", lastError);
       notify("The stream window opened but its document never became ready.");
+      unpinShare(sid);
       cleanup(sid);
       return false;
     }

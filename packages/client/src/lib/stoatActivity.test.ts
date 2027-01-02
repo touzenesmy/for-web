@@ -104,21 +104,31 @@ interface RoomDouble {
   view: StoatRoomView;
   binds: string[];
   handlers: Map<string, (...args: unknown[]) => void>;
+  unbinds: string[];
+  unhandlers: Map<string, (...args: unknown[]) => void>;
 }
 
 /** A room that records what the binding asked for */
 const room = (): RoomDouble => {
   const binds: string[] = [];
   const handlers = new Map<string, (...args: unknown[]) => void>();
+  const unbinds: string[] = [];
+  const unhandlers = new Map<string, (...args: unknown[]) => void>();
   return {
     view: {
       on: (event, handler) => {
         binds.push(event);
         handlers.set(event, handler);
       },
+      off: (event, handler) => {
+        unbinds.push(event);
+        unhandlers.set(event, handler);
+      },
     },
     binds,
     handlers,
+    unbinds,
+    unhandlers,
   };
 };
 
@@ -1336,5 +1346,42 @@ describe("dispose()", () => {
       "visibilitychange",
     ]);
     expect(doc.removed[0]?.handler).toBe(doc.listeners[0]?.handler);
+  });
+
+  test("the room unwinds the speaker handler it bound", () => {
+    const double = room();
+    const { slot, clock, activity } = createHarness();
+
+    clock.at = 40000;
+    slot.room = double.view;
+    activity.roomTick();
+
+    expect(double.unbinds).toEqual([]);
+
+    activity.dispose();
+
+    expect(double.unbinds).toEqual(["activeSpeakersChanged"]);
+    expect(double.unhandlers.get("activeSpeakersChanged")).toBe(
+      double.handlers.get("activeSpeakersChanged"),
+    );
+  });
+
+  test("the room is let go, so a later roomTick binds again", () => {
+    const double = room();
+    const { slot, clock, activity } = createHarness();
+
+    clock.at = 40000;
+    slot.room = double.view;
+    activity.roomTick();
+
+    expect(double.binds).toEqual(["activeSpeakersChanged"]);
+
+    activity.dispose();
+    activity.roomTick();
+
+    expect(double.binds).toEqual([
+      "activeSpeakersChanged",
+      "activeSpeakersChanged",
+    ]);
   });
 });

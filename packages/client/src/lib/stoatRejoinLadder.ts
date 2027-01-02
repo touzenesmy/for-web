@@ -29,6 +29,9 @@
  *     test can record the route the update rejoin asked for
  *   - the two boot paths live here rather than in a module of their own: all three exist to
  *     start the ladder, and the two boot timers are armed and unwound with the intervals
+ *   - every timer a ladder, a reload wait or an update-relaunch wait arms is recorded in a map
+ *     the invocation owns and `dispose()` unwinds, since a countdown tick or a success check
+ *     can still be pending when the caller tears the module down
  *   - `start()` references `defer()` before its declaration and `failed()` references
  *     `attempt()` before its declaration, which works because both only run later; the port
  *     keeps that declaration order, so the two files read the same
@@ -49,6 +52,7 @@ import type {
   StoatActivityWindowView,
   StoatTraceChannel,
   StoatVoiceAdminGlobals,
+  StoatVoiceAdminTimerHandle,
   StoatVoiceAdminTimers,
 } from "./stoatVoiceAdminGlobals";
 import {
@@ -189,7 +193,7 @@ export interface StoatRejoinLadder {
   reloadRejoin(): void;
   /** `tryUpdateRelaunchRejoin()`: navigate, then hand the channel to the ladder */
   updateRelaunchRejoin(): void;
-  /** Unwind: the intervals, the boot timers and the listeners */
+  /** Unwind: the intervals, the boot timers, every timer the ladders armed and the listeners */
   dispose(): void;
 }
 
@@ -239,6 +243,21 @@ export function createStoatRejoinLadder(
     globals().__stoatConnectRetry = (globals().__stoatConnectRetry || 0) + 1;
   };
 
+  /** Every handle one invocation armed, keyed so a rearm drops the earlier one */
+  const sites: Map<string, StoatVoiceAdminTimerHandle>[] = [];
+
+  /** Arm `fn` after `ms`, unwinding the arm this key holds */
+  const arm = (
+    held: Map<string, StoatVoiceAdminTimerHandle>,
+    key: string,
+    fn: () => void,
+    ms: number,
+  ): void => {
+    const previous = held.get(key);
+    if (previous !== undefined) timers.clearTimeout(previous);
+    held.set(key, timers.timeout(fn, ms));
+  };
+
   /** The channel the roster has under the id, or null */
   const channelOf = (id: string): StoatTraceChannel | null => {
     const raw = globals().__stoatState?.channels?.get?.(id);
@@ -286,6 +305,11 @@ export function createStoatRejoinLadder(
   ): void {
     const rtcView = globals().__stoatRtc;
     if (!rtcView || !channel || !rtcView.connect) return;
+    // Everything this ladder arms lands in its own map, so `dispose()` can drop
+    // the arms that outlive it: a countdown tick, a success check and a defer
+    // wait can each still be pending when the caller unwinds the module.
+    const held: Map<string, StoatVoiceAdminTimerHandle> = new Map();
+    sites.push(held);
     const targetId = channel.id || channel._id || null;
     const token = (globals().__stoatConnectRetry || 0) + 1;
     globals().__stoatConnectRetry = token;
@@ -330,7 +354,7 @@ export function createStoatRejoinLadder(
             "/" +
             DELAYS.length,
         );
-        timers.timeout(tick, COUNTDOWN_TICK_MS);
+        arm(held, "countdown", tick, COUNTDOWN_TICK_MS);
       };
       tick();
     };
@@ -374,9 +398,14 @@ export function createStoatRejoinLadder(
       } catch {
         failedFast = true;
       }
-      timers.timeout(() => {
-        unbumpInternal();
-      }, 0);
+      arm(
+        held,
+        "unmask",
+        () => {
+          unbumpInternal();
+        },
+        0,
+      );
       const started = clock();
       const failed = (): void => {
         bumpInternal();
@@ -385,9 +414,14 @@ export function createStoatRejoinLadder(
         } catch {
           /* the controller may not be published yet */
         }
-        timers.timeout(() => {
-          unbumpInternal();
-        }, 0);
+        arm(
+          held,
+          "unmask-failed",
+          () => {
+            unbumpInternal();
+          },
+          0,
+        );
         if (i + 1 < DELAYS.length) {
           shout(
             "[stoat-rtc] " +
@@ -419,12 +453,12 @@ export function createStoatRejoinLadder(
         // retry at the ladder cadence instead of waiting the full window.
         if (failedFast && elapsed > FAST_FAIL_MS) return failed();
         if (elapsed < CHECK_WINDOW_MS) {
-          timers.timeout(check, CHECK_TICK_MS);
+          arm(held, "check", check, CHECK_TICK_MS);
           return;
         }
         failed();
       };
-      timers.timeout(check, START_CHECK_MS);
+      arm(held, "check", check, START_CHECK_MS);
     };
     // A manual join is CONNECTING: re-check every 2 s instead of stomping it,
     // then start this attempt immediately once it settles. Capped so a join that
@@ -434,24 +468,29 @@ export function createStoatRejoinLadder(
         stop("a join is stuck connecting");
         return;
       }
-      timers.timeout(() => {
-        if (inCall()) {
-          lock.setIntent(false);
-          lock.sync();
-          pill.hide();
-          return;
-        }
-        if (!alive()) return;
-        if (!onChannelPage(targetId)) {
-          stop("left the channel page");
-          return;
-        }
-        if (connecting()) {
-          defer(i);
-          return;
-        }
-        start(i);
-      }, DEFER_MS);
+      arm(
+        held,
+        "defer",
+        () => {
+          if (inCall()) {
+            lock.setIntent(false);
+            lock.sync();
+            pill.hide();
+            return;
+          }
+          if (!alive()) return;
+          if (!onChannelPage(targetId)) {
+            stop("left the channel page");
+            return;
+          }
+          if (connecting()) {
+            defer(i);
+            return;
+          }
+          start(i);
+        },
+        DEFER_MS,
+      );
     };
     const attempt = (i: number): void => {
       countdown(DELAYS[i], i, () => start(i));
@@ -464,6 +503,8 @@ export function createStoatRejoinLadder(
     if (globals().__stoatAutoReconnect === false) return; // disabled globally
     const rec = markers.readReload();
     if (!rec) return;
+    const held: Map<string, StoatVoiceAdminTimerHandle> = new Map();
+    sites.push(held);
     const age = clock() - rec.at;
     if (age > RELOAD_STALE_MS || !onChannelPage(rec.channel)) {
       markers.clearReload();
@@ -499,14 +540,16 @@ export function createStoatRejoinLadder(
         } catch {
           /* the roster may not be published yet */
         }
-        timers.timeout(wait, REJOIN_TICK_MS);
+        arm(held, "rejoin", wait, REJOIN_TICK_MS);
       };
-      timers.timeout(wait, REJOIN_START_MS);
+      arm(held, "rejoin", wait, REJOIN_START_MS);
     });
   }
 
   /** `tryUpdateRelaunchRejoin()`: navigate, then hand the channel to the ladder */
   function updateRelaunchRejoin(): void {
+    const held: Map<string, StoatVoiceAdminTimerHandle> = new Map();
+    sites.push(held);
     const run = async (): Promise<void> => {
       try {
         if (globals().__stoatAutoReconnect === false) return;
@@ -581,9 +624,9 @@ export function createStoatRejoinLadder(
           } catch {
             /* the roster may not be published yet */
           }
-          timers.timeout(wait, REJOIN_TICK_MS);
+          arm(held, "rejoin", wait, REJOIN_TICK_MS);
         };
-        timers.timeout(wait, REJOIN_START_MS);
+        arm(held, "rejoin", wait, REJOIN_START_MS);
       } catch {
         /* the shell or the roster may not be there */
       }
@@ -645,6 +688,13 @@ export function createStoatRejoinLadder(
     timers.clearInterval(lockTimer);
     timers.clearTimeout(reloadBootTimer);
     timers.clearTimeout(relaunchBootTimer);
+    // The arms a ladder, a reload wait or an update-relaunch wait still holds:
+    // they were armed against the module, so they die with it.
+    for (const held of sites) {
+      for (const handle of held.values()) timers.clearTimeout(handle);
+      held.clear();
+    }
+    sites.length = 0;
     for (const ev of attached) {
       try {
         if (ev === "visibilitychange")

@@ -121,6 +121,23 @@ class FakePopoutWindow {
   }
 }
 
+/** A window whose document never becomes ready: `body` stays null, so the wait
+ *  polls until it gives up */
+const stalledWindow = (): FakePopoutWindow => {
+  const w = new FakePopoutWindow();
+  w.document = { body: null } as unknown as Document;
+  return w;
+};
+
+/** A window whose document is ready but whose body the child build throws on */
+const brokenBodyWindow = (): FakePopoutWindow => {
+  const w = new FakePopoutWindow();
+  w.document.body.replaceChildren = () => {
+    throw new Error("the body refuses the child");
+  };
+  return w;
+};
+
 // --- module state -------------------------------------------------------------
 
 type ShareRec = {
@@ -148,6 +165,8 @@ let openCalls: {
 }[] = [];
 let mediaStreams: FakeMediaStream[] = [];
 let shareRegistry: Map<string, ShareRec> = new Map();
+/** A window the PiP request hands back instead of a fresh fake */
+let pipWindowOverride: FakePopoutWindow | null = null;
 let partN = 0;
 let openReturnsNull = false;
 
@@ -265,6 +284,7 @@ beforeEach(async () => {
   openCalls = [];
   mediaStreams = [];
   openReturnsNull = false;
+  pipWindowOverride = null;
   tickSpy = vi.fn<() => void>();
   noticeSpy = vi.fn<(title: string, text: string) => void>();
   watch = { pins: new Set<string>(), tick: tickSpy };
@@ -277,6 +297,7 @@ beforeEach(async () => {
       height?: number;
     }): Promise<Window> => {
       pipRequests.push(options);
+      if (pipWindowOverride) return pipWindowOverride as unknown as Window;
       const w = new FakePopoutWindow();
       pipWindows.push(w);
       return w as unknown as Window;
@@ -696,6 +717,32 @@ describe("watch on demand", () => {
     await advance(700);
     expect(await p).toBe(true);
     expect(srcTrackOf(childVideo("s1"))).toBe(objB.mediaStreamTrack);
+  });
+});
+
+// --- the pin ---------------------------------------------------------------------------
+
+describe("the pin", () => {
+  test("the pin lands before the wait, so the guard cannot unsubscribe the share", async () => {
+    addShare("s1");
+    pipWindowOverride = stalledWindow();
+    const p = api().open("s1");
+    await settle();
+    expect(api().entries.has("s1")).toBe(true);
+    expect(watch.pins.has("s1")).toBe(true);
+    await advance(5000);
+    expect(await p).toBe(false);
+    expect(api().entries.size).toBe(0);
+    expect(watch.pins.has("s1")).toBe(false);
+  });
+
+  test("an open whose child build throws drops the pin it put", async () => {
+    addShare("s1");
+    pipWindowOverride = brokenBodyWindow();
+    expect(await api().open("s1")).toBe(false);
+    expect(watch.pins.has("s1")).toBe(false);
+    expect(api().entries.size).toBe(0);
+    expect(api().lastError()).toBe("the body refuses the child");
   });
 });
 

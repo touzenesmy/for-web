@@ -1040,6 +1040,85 @@ describe("updateRelaunchRejoin()", () => {
   });
 });
 
+describe("the timers a run arms", () => {
+  test("dispose() clears the defer wait the ladder armed", () => {
+    const h = createHarness();
+    h.flags.connecting = true;
+
+    h.ladder.withRetry(CHANNEL, "ladder");
+    expect(vi.getTimerCount()).toBe(5);
+
+    vi.advanceTimersByTime(1000);
+    expect(vi.getTimerCount()).toBe(5);
+
+    h.ladder.dispose();
+
+    expect(vi.getTimerCount()).toBe(0);
+
+    h.flags.connecting = false;
+    vi.advanceTimersByTime(30000);
+
+    expect(h.connects).toHaveLength(0);
+  });
+
+  test("dispose() clears the success check the ladder armed", () => {
+    const h = createHarness();
+
+    h.ladder.withRetry(CHANNEL, "ladder");
+    vi.advanceTimersByTime(1000);
+
+    expect(h.connects).toHaveLength(1);
+    // the four boot timers, the 0 ms depth unmask and the success check
+    expect(vi.getTimerCount()).toBe(6);
+
+    h.ladder.dispose();
+
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(30000);
+
+    expect(h.connects).toHaveLength(1);
+  });
+
+  test("dispose() clears the wait the reload rejoin armed", async () => {
+    const h = createHarness();
+    h.flags.reload = freshReload();
+
+    h.ladder.reloadRejoin();
+    await settle();
+
+    expect(vi.getTimerCount()).toBe(5);
+
+    h.ladder.dispose();
+
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(62000);
+
+    expect(h.warns).toEqual([]);
+  });
+
+  test("dispose() clears the wait the update relaunch armed", async () => {
+    const h = createHarness();
+    h.flags.hasRelaunchInfo = true;
+    h.flags.relaunch = { relaunchedForUpdate: true };
+
+    h.ladder.updateRelaunchRejoin();
+    await settle();
+    vi.advanceTimersByTime(800);
+
+    expect(vi.getTimerCount()).toBe(5);
+
+    h.ladder.dispose();
+
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(62000);
+
+    expect(h.warns).toEqual([]);
+  });
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
 });

@@ -65,6 +65,11 @@ export function createStoatNoiseGateCardInstaller(
   function install(): NoiseGateCardApi {
     const existing = globals().__stoatGateHelper;
     if (existing) return existing;
+    if (built) {
+      globals().__stoatGateHelper = built;
+      return built;
+    }
+
     const api = createCard(globals);
     built = api;
     globals().__stoatGateHelper = api;
